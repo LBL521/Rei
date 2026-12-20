@@ -44,7 +44,7 @@ namespace Shelf.Edge
                 if(action=="delete"){
                     if(special||!Inventory.Available(item))return Missing;
                     string label=item.Link?"快捷方式":item.Folder?"文件夹及其内容":"文件";
-                    string note=item.External?"这会删除原位置的"+label+"。只想取消收纳，请选择「ReiDesk 桌面收纳」里的「移除入口」。":
+                    string note=item.External?"这会删除原位置的"+label+"。只想取消收纳，请选择「Rei 桌面收纳」里的「移除入口」。":
                         item.Shared?"公共桌面的其他用户也会受到影响。":"Windows 将按系统设置处理删除。";
                     var result=Forms.MessageBox.Show("确定删除这个"+label+"吗？\r\n\r\n"+file+"\r\n\r\n"+note,
                         "确认删除"+label,Forms.MessageBoxButtons.YesNo,Forms.MessageBoxIcon.Warning,Forms.MessageBoxDefaultButton.Button2);

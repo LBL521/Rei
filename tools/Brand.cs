@@ -67,10 +67,10 @@ static class Brand {
             using(var dot=new SolidBrush(Ink(0xf54252)))g.FillEllipse(dot,182,-93,31,31);
             g.Restore(state);
             Mark(g,68,65,202);
-            Text(g,"SHIGUO    /    DESKTOP  00","Consolas",23,FontStyle.Bold,316,61,0x305a73);
-            Text(g,"ReiDesk","Segoe UI",108,FontStyle.Bold,310,76,0x0a2438);
-            Text(g,"师果  ·  零号桌面","Microsoft YaHei UI",31,FontStyle.Regular,316,222,0x18415b);
-            image.Save("docs/reidesk.png",ImageFormat.Png);
+            Text(g,"DESKTOP   /   00","Consolas",23,FontStyle.Bold,316,61,0x305a73);
+            Text(g,"Rei","Segoe UI",122,FontStyle.Bold,310,64,0x0a2438);
+            Text(g,"Windows 桌面收纳","Microsoft YaHei UI",31,FontStyle.Regular,316,222,0x18415b);
+            image.Save("docs/rei.png",ImageFormat.Png);
         }
     }
     static void Main() {

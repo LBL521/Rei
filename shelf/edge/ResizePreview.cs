@@ -40,7 +40,7 @@ namespace Shelf.Edge
         static void DrawEdge(Motion m,int index,Rectangle bounds)
         {
             var pane=m.Outline[index];
-            if(pane==null)pane=m.Outline[index]=new Layer("ReiDesk · 调整大小"){
+            if(pane==null)pane=m.Outline[index]=new Layer("Rei · 调整大小"){
                 AllowDrop=false,PassPointer=true
             };
             if(pane.Location!=bounds.Location)pane.Location=bounds.Location;

@@ -68,7 +68,7 @@ namespace Shelf.Edge
         {
             var p=prefs.Places[z.N];
             if(!resizing){
-                z.Win.Text="ReiDesk · "+prefs.Title(z.N);
+                z.Win.Text="Rei · "+prefs.Title(z.N);
                 hint.SetToolTip(z.Win,null);
             }
             z.Hover=null;z.Cells.Clear();

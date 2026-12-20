@@ -25,7 +25,7 @@ namespace Shelf.Edge
         readonly Forms.Timer moving=Timer(18);
         Zone MakeZone(int i)
         {
-            var z=new Zone{N=i,Win=new Layer("ReiDesk · "+prefs.Title(i))};var win=z.Win;
+            var z=new Zone{N=i,Win=new Layer("Rei · "+prefs.Title(i))};var win=z.Win;
             win.Disposed+=delegate{if(drag!=null&&drag.Source==z)ClearOutline(drag);};
             win.MouseWheel+=delegate(object s,Forms.MouseEventArgs e){if(!stacked&&drag==null)Flip(z,e.Delta>0?-1:1);};
             win.MouseLeave+=delegate{if(drag==null)Hover(z,null);};

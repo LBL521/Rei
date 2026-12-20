@@ -79,7 +79,7 @@ namespace Shelf.Edge
             internal IMenu2 second;
             internal IMenu3 third;
             internal Owner(Point p){
-                CreateHandle(new Forms.CreateParams{Caption="ReiDesk",Style=unchecked((int)0x80000000),
+                CreateHandle(new Forms.CreateParams{Caption="Rei",Style=unchecked((int)0x80000000),
                     ExStyle=0x80,X=p.X,Y=p.Y,Width=1,Height=1});
             }
             protected override void WndProc(ref Forms.Message m)
@@ -169,7 +169,7 @@ namespace Shelf.Edge
                         if(id==0)return "fallback";
                     }else{
                         AppendMenu(menu,0x800,UIntPtr.Zero,null);
-                        AppendMenu(menu,0,(UIntPtr)Organize,"ReiDesk 桌面收纳…");
+                        AppendMenu(menu,0,(UIntPtr)Organize,"Rei 桌面收纳…");
                         SetForegroundWindow(host.Handle);
                         id=TrackPopupMenuEx(menu,0x102,at.X,at.Y,host.Handle,Zero);
                         PostMessage(host.Handle,0,Zero,Zero);
