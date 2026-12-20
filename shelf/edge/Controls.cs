@@ -162,7 +162,7 @@ namespace Shelf.Edge
                 Fill(menu,null,null);e.Cancel=false;
             };
             menu.Opened+=delegate{away=0;dismiss.Start();};
-            tray=new Forms.NotifyIcon{Text="桌面收纳 · 单击显示或隐藏分组，右键设置",Icon=icon,ContextMenuStrip=menu,Visible=true};
+            tray=new Forms.NotifyIcon{Text="ReiDesk · 师果零号桌面 · 单击显隐，右键设置",Icon=icon,ContextMenuStrip=menu,Visible=true};
             tray.MouseClick+=delegate(object s,Forms.MouseEventArgs e){if(e.Button==Forms.MouseButtons.Left)Visible(!enabled);};
         }
         void Option(Forms.ToolStripItemCollection list,string label,Action action)
@@ -249,7 +249,7 @@ namespace Shelf.Edge
                 prefs.Follow=!prefs.Follow;Save();Visible(true);
             });
             Option(list,prefs.NativeIcons?(enabled?"隐藏分组":"显示分组"):(enabled?"切回 Windows 原桌面":"显示整理后的桌面"),delegate{Visible(!enabled);});
-            Option(list,prefs.NativeIcons?"退出桌面收纳":"退出并恢复原桌面",Exit);
+            Option(list,prefs.NativeIcons?"退出 ReiDesk":"退出并恢复原桌面",Exit);
         }
     }
 }

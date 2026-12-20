@@ -11,7 +11,7 @@ try {
         & zig cc -target x86_64-windows-gnu -std=c11 -Os -s -municode '-Wl,--subsystem,windows' shelf\edge\native\watch.c -o $watch -luser32 -lgdi32
         if($LASTEXITCODE -ne 0){throw '恢复进程编译失败'}
     }
-    $exe=Join-Path $PSScriptRoot '桌面收纳.exe'
+    $exe=Join-Path $PSScriptRoot 'ReiDesk.exe'
     $files=@('shelf\Groups.cs','shelf\Catalog.cs','shelf\ShellItems.cs')
     $files+=Get-ChildItem -LiteralPath .\shelf\edge -Filter '*.cs' -File | Sort-Object Name | Select-Object -ExpandProperty FullName
     $flags=@('/nologo','/langversion:5','/codepage:65001','/optimize+','/target:winexe','/platform:x64',

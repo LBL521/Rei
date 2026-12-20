@@ -60,7 +60,7 @@ namespace Shelf.Edge
             const int width=38,height=36;
             var dest=LooseLocation(new PointF(at.X+(LooseSize-width)/2,at.Y+(LooseSize-70)/2-1));
             if(dragPicture!=null){dragPicture.Location=dest;return;}
-            dragPicture=new Layer("桌面收纳 · 拖动"){AllowDrop=false,Location=dest,PassPointer=true};
+            dragPicture=new Layer("ReiDesk · 拖动"){AllowDrop=false,Location=dest,PassPointer=true};
             dragPicture.SetBlend(156);
             using(var frame=new Bitmap(Px(width),Px(height),PixelFormat.Format32bppPArgb)){
                 using(var g=Graphics.FromImage(frame)){

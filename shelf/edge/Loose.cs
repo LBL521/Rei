@@ -62,7 +62,7 @@ namespace Shelf.Edge
         }
         LooseTile NewLooseTile()
         {
-            var win=new Layer("桌面收纳 · 独立图标"){Cursor=Forms.Cursors.Default,AllowDrop=false};
+            var win=new Layer("ReiDesk · 独立图标"){Cursor=Forms.Cursors.Default,AllowDrop=false};
             var a=new LooseTile{Win=win};
             BindKeyboard(a);
             win.MouseEnter+=delegate{a.Hot=true;if(looseHeld==null)RenderLoose(a);};

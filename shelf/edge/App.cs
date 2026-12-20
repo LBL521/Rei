@@ -7,9 +7,10 @@ using System.Reflection;
 using System.Collections.Generic;
 using Forms=System.Windows.Forms;
 
-[assembly:AssemblyTitle("桌面收纳")]
+[assembly:AssemblyTitle("师果 · 零号桌面")]
+[assembly:AssemblyProduct("Shiguo ReiDesk")]
 [assembly:AssemblyDescription("随原生桌面显隐的透明分组")]
-[assembly:AssemblyVersion("0.11.0.0")]
+[assembly:AssemblyVersion("0.11.1.0")]
 
 namespace Shelf.Edge
 {
@@ -57,7 +58,7 @@ namespace Shelf.Edge
                 }
                 return 0;
             }catch(Exception ex){
-                if(verify)EdgeApp.Log(ex.ToString());else Forms.MessageBox.Show(ex.Message,"桌面收纳");
+                if(verify)EdgeApp.Log(ex.ToString());else Forms.MessageBox.Show(ex.Message,"ReiDesk");
                 return 1;
             }
         }
@@ -173,7 +174,7 @@ namespace Shelf.Edge
             RefreshSearch();
             dirty=true;if(enabled&&!test)Sync();
         }
-        void Alert(string msg){if(tray!=null)tray.ShowBalloonTip(3200,"桌面收纳",msg,Forms.ToolTipIcon.Info);}
+        void Alert(string msg){if(tray!=null)tray.ShowBalloonTip(3200,"ReiDesk",msg,Forms.ToolTipIcon.Info);}
         void Save(){
 #if !EDGE_PROBE
             if(!test){

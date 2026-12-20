@@ -317,7 +317,7 @@ namespace Shelf.Edge
         }
         void VerifyDrop()
         {
-            string file=Path.Combine(Path.GetTempPath(),"桌面收纳 QXDrop"+Guid.NewGuid().ToString("N")+".txt");
+            string file=Path.Combine(Path.GetTempPath(),"ReiDesk QXDrop"+Guid.NewGuid().ToString("N")+".txt");
             File.WriteAllText(file,"original");
             try{
                 using(var child=FileAction.Start(file,"probe",Point.Empty,false)){
