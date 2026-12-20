@@ -1,0 +1,18 @@
+# Local binaries, caches, and runtime output
+*.exe
+*.dll
+*.pdb
+*.obj
+*.bak
+*.tmp
+*.lnk
+*.zip
+*.log
+.env*
+.test/
+bin/
+obj/
+dist/
+.vs/
+.vscode/
+desktop-groups*
