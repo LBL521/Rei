@@ -21,7 +21,7 @@ namespace Shelf.Edge
         static extern IntPtr FindWindowEx(IntPtr h,IntPtr after,string cls,string title);
         [DllImport("user32.dll",EntryPoint="GetWindowLongW")] internal static extern int GetStyle(IntPtr h,int index);
         [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
-        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int height,uint flags);
+        [DllImport("user32.dll",SetLastError=true)] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int height,uint flags);
         internal static bool EscapeHeld(){return (GetAsyncKeyState(27)&0x8000)!=0;}
         internal static bool PrimaryHeld(){
             return (GetAsyncKeyState(SystemInformation.MouseButtonsSwapped?2:1)&0x8000)!=0;
@@ -63,12 +63,15 @@ namespace Shelf.Edge
         }
         internal static bool Anchor(IntPtr ours,IntPtr target){
             if(ours==None || target==None || ours==target)return false;
-            var prev=GetWindow(target,3); // GW_HWNDPREV, immediately above target
-            if(prev==ours)return true;
-            // During Show Desktop the shell can be the very first regular
-            // window. HWND_TOP keeps a non-topmost panel in the regular band.
-            if(prev==None || (GetStyle(prev,-20)&8)!=0)prev=None;
-            return SetWindowPos(ours,prev,0,0,0,0,0x213); // NOSIZE | NOMOVE | NOACTIVATE | NOOWNERZORDER
+            for(int attempt=0;attempt<2;attempt++){
+                // A menu or tooltip above the desktop may close between
+                // GetWindow and SetWindowPos. Look up the neighbor again.
+                var prev=GetWindow(target,3);
+                if(prev==ours)return true;
+                if(prev==None || (GetStyle(prev,-20)&8)!=0)prev=None;
+                if(SetWindowPos(ours,prev,0,0,0,0,0x213))return true;
+            }
+            return false;
         }
     }
 
@@ -110,6 +113,7 @@ namespace Shelf.Edge
             return true;
         }
         protected override void OnHandleDestroyed(EventArgs e){
+            Glass=0;
             hasFrame=false;
             base.OnHandleDestroyed(e);
         }
@@ -136,6 +140,12 @@ namespace Shelf.Edge
             AllowDrop=true;
         }
         protected override bool ShowWithoutActivation {get{return true;}}
+        protected override void OnFormClosing(FormClosingEventArgs e){
+            base.OnFormClosing(e);
+            // A focused icon may receive Alt+F4. Its lifetime belongs to the
+            // model, and explicit disposal and Windows shutdown still work.
+            if(e.CloseReason==CloseReason.UserClosing)e.Cancel=true;
+        }
         protected override bool IsInputKey(Keys keyData){
             if(KeyPreview){
                 var key=keyData&Keys.KeyCode;
@@ -225,21 +235,30 @@ namespace Shelf.Edge
                 if(dib!=IntPtr.Zero)DeleteObject(dib);
             }
         }
+        internal int Glass;
+        internal string PlacementError;
         internal bool Put(IntPtr target){
-            if(IsDisposed || Disposing)return false;
-            if(target==IntPtr.Zero){Park();return false;}
+            PlacementError=null;
+            if(IsDisposed || Disposing){PlacementError="closed";return false;}
+            if(target==IntPtr.Zero){PlacementError="missing-host";Park();return false;}
             anchor=target;
             var h=Handle;
-            if(!Desktop.Anchor(h,target)){Park();return false;}
+            if(!Desktop.Anchor(h,target)){PlacementError="anchor-"+Marshal.GetLastWin32Error();return false;}
             if(!Visible)Show();
+            if(IsDisposed || Disposing){PlacementError="closed-on-show";return false;}
+            h=Handle;
             if(IsIconic(h) || !Desktop.IsWindowVisible(h))
                 ShowWindow(h,4); // SW_SHOWNOACTIVATE
-            if(!Desktop.Anchor(h,target)){Park();return false;}
-            return Desktop.IsWindowVisible(h);
+            if(!Desktop.Anchor(h,target)){PlacementError="reanchor-"+Marshal.GetLastWin32Error();return false;}
+            if(Desktop.IsWindowVisible(h))return true;
+            PlacementError="hidden";return false;
         }
         internal void Park(){
             anchor=IntPtr.Zero;
             if(!IsDisposed && Visible)Hide();
+        }
+        internal void ReleaseFrame(){
+            if(!Visible&&!IsDisposed&&!Disposing&&IsHandleCreated)DestroyHandle();
         }
     }
 }

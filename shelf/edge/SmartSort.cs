@@ -59,10 +59,12 @@ namespace Shelf.Edge
             layout.Labels.Clear();
             foreach(var entry in marks)layout.Labels.Add(entry.Key,entry.Value);
             layout.Places=slots.ToArray();
+            layout.Panels.Clear();Array.Clear(layout.Pages,0,layout.Pages.Length);
             layout.Standalone.Clear();
             layout.Sorted=layout.ManualOnly=layout.NewItemsReady=layout.DesktopOnDisband=true;
-            layout.NativeIcons=layout.AutoSpace=false;
-            layout.Mode="focus";
+            // Categorization must never change who handles the desktop.
+            layout.AutoSpace=false;
+            layout.Mode=layout.NativeIcons?"right":"focus";
             Presets.Apply(layout,layout.Mode,width,height);
         }
     }

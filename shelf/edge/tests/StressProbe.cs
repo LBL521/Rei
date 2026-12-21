@@ -1,7 +1,7 @@
 #if !EDGE_PROBE
 #error StressProbe must be built with EDGE_PROBE to disable desktop takeover and layout writes.
 #endif
-// From the repository root, run .\test.ps1 -Stress.
+// Compile instead of tests/RunProbe.cs, with /main:Shelf.Edge.EdgeApp.
 // Output: .test/Stress.exe. Optional argument: even number of measured rounds.
 using System;
 using System.Diagnostics;
@@ -69,7 +69,7 @@ namespace Shelf.Edge
             {
                 Require(!ui.lease.Held&&ui.tray==null&&ui.enabled,"unexpected app state");
                 Require(ui.parked!=shown&&ui.stacked==compact,"park/stack mismatch");
-                foreach(var z in ui.zones)Require(Visible(z.Win)==(shown&&(!compact||z.N==0)),"group visibility");
+                foreach(var z in ui.zones)Require(Visible(z.Win)==(shown&&ui.IsTabVisible(z)),"group visibility");
                 foreach(var t in ui.looseTiles)Require(Visible(t.Win)==shown&&(!shown||t.Placed),"loose visibility");
                 if(!shown)return;
                 var windows=ui.zones.Where(z=>z.Win.Visible).Select(z=>z.Win.Bounds)
@@ -77,6 +77,13 @@ namespace Shelf.Edge
                 for(int i=0;i<windows.Length;i++)for(int j=0;j<i;j++)
                     Require(!windows[i].IntersectsWith(windows[j]),"visible windows overlap");
                 if(compact)return;
+                if(ui.prefs.NativeIcons&&ui.geometryKnown){
+                    Require(ui.looseTiles.Count==0,"Explorer icons must not have app windows");
+                    foreach(var p in ui.prefs.Places){
+                        var box=new System.Drawing.RectangleF((float)p.Left,(float)p.Top,(float)p.Width,p.Collapsed?46:(float)p.Height);
+                        Require(!ui.desktopCells.Any(box.IntersectsWith),"panel obscures Explorer icon");
+                    }
+                }
                 var paths=ui.zones.SelectMany(z=>z.Items).Concat(ui.LooseItems()).Select(t=>t.Path).ToArray();
                 var expected=ui.DesktopEntries().Where(t=>!ui.prefs.NativeIcons||ui.InGroup(t)).Select(t=>t.Path).ToArray();
                 Require(paths.Length==expected.Length&&!expected.Except(paths,StringComparer.OrdinalIgnoreCase).Any()&&
@@ -96,6 +103,43 @@ namespace Shelf.Edge
                     if(clock.ElapsedMilliseconds<800||!Settled(true))return false;
                     Require(ui.zones.Count>0,"no groups to exercise");
                     Check(true,false);
+                    bool native=ui.prefs.NativeIcons;
+                    if(native){
+                        ui.Visible(false);
+                        Require(!ui.enabled&&ui.parked&&ui.icons.Count==0&&ui.zones.All(z=>!z.Win.IsHandleCreated),"manual hide must release surfaces");
+                        ui.Visible(true);
+                        Check(true,false);
+                        var cells=ui.desktopCells;
+                        ui.ApplyDesktopCells(null,false);
+                        Require(ui.desktopCells==cells&&ui.nextFit!=DateTime.MinValue,"transient shell read must be retried");
+                        ui.ApplyDesktopCells(new[]{ui.work},false);ui.Sync();
+                        Require(ui.parked&&ui.noNativeSpace&&ui.enabled,"no room must leave Windows usable");
+                        ui.ApplyDesktopCells(cells,false);ui.Sync();
+                        Check(true,false);
+                    }else{
+                        var tile=ui.looseTiles.FirstOrDefault();
+                        if(tile!=null){
+                            var original=tile.Win;
+                            original.Close();
+                            Require(!original.IsDisposed,"Alt+F4 destroyed tile");
+                            original.Dispose();ui.Sync();
+                            Require(original!=tile.Win&&!tile.Win.IsDisposed,"tile was not repaired");
+                        }
+                        var prior=ui.zones[0].Win;
+                        prior.Dispose();ui.Sync();
+                        Require(prior!=ui.zones[0].Win&&!ui.zones[0].Win.IsDisposed,"panel was not repaired");
+                        Check(true,false);
+                    }
+                    ui.Fallback("probe");ui.Sync();
+                    Require(ui.enabled&&ui.Waiting&&ui.prefs.NativeIcons==native&&!ui.lease.Held,"fallback changed mode");
+                    Check(false,false);
+                    ui.Reload();Require(ui.Waiting&&ui.parked,"watcher bypassed pause");
+                    ui.retryAt=DateTime.UtcNow.AddSeconds(-1);ui.CheckRecovery();
+                    Require(!ui.Waiting&&ui.retryCount==0&&ui.prefs.NativeIcons==native,"mode lost after retry");
+                    Check(true,false);
+                    ui.Fallback("probe");ui.Visible(false);ui.CheckRecovery();
+                    Require(!ui.enabled&&!ui.Waiting&&ui.parked,"user hide must cancel retry");
+                    ui.Visible(true);Check(true,false);
                 }
                 int n=ui.zones.Count;
                 if(step<n){
@@ -148,6 +192,10 @@ namespace Shelf.Edge
                 using(var ui=new EdgeApp(false))
                 using(var timer=Timer(18)){
                     // Deliberately bypass Start: no tray, watchers, recovery, or user input.
+                    if(args.Contains("--native")){
+                        ui.prefs.NativeIcons=true;ui.prefs.Mode="right";
+                    }
+                    if(args.Contains("--managed"))ui.prefs.NativeIcons=false;
                     ui.prefs.Follow=true;ui.probeVisible=true;ui.enabled=true;ui.Reload();
                     var run=new Stress(ui,rounds,output);
                     timer.Tick+=delegate{if(run.Advance()){timer.Stop();Forms.Application.ExitThread();}};

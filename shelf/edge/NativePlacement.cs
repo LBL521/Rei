@@ -10,6 +10,32 @@ namespace Shelf.Edge
     internal static class NativePlacement
     {
         const float Gap=4;
+        // Keep the whole column inside one clear strip, so switching the
+        // open panel never jumps across Explorer icons. Reserve the same
+        // footprint when all groups are closed.
+        internal static RectangleF[] Column(RectangleF work,RectangleF[] occupied,int count,int active)
+        {
+            if(!Valid(work)||count<1||count>10||active< -1||active>=count)return null;
+            float room=work.Height-(count-1)*46;
+            if(room<170)return null;
+            float gap=Math.Min(6,(float)Math.Floor((room-170)/(count+1)));
+            float height=Math.Min(380,room-gap*(count+1));
+            float span=height+(count-1)*(46+gap);
+            float top=work.Top+Math.Min(16,(work.Height-span)/2);
+            foreach(float width in new float[]{274,262,244,216}){
+                var band=new RectangleF(work.Right-width-16,top,width,span);
+                var fit=Fit(work,new[]{band},occupied);
+                if(fit==null)continue;
+                var result=new RectangleF[count];
+                float y=fit[0].Y;
+                for(int i=0;i<count;i++){
+                    result[i]=new RectangleF(fit[0].X,y,width,i==active?height:46);
+                    y=result[i].Bottom+gap;
+                }
+                return result;
+            }
+            return null;
+        }
         static bool Valid(RectangleF box)
         {
             return box.Width>0&&box.Height>0&&

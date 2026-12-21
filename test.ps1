@@ -6,10 +6,10 @@ try {
     [void][IO.Directory]::CreateDirectory((Join-Path (Get-Location).Path '.test'))
     $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $flags=@('/nologo','/langversion:5','/codepage:65001','/platform:x64','/win32manifest:..\app.manifest')
-    $units='FocusTests SmartSortTests LayoutTests ExternalTests PresetTests InventoryTests NativePlacementTests ResizeTests'.Split(' ')
+    $units='FocusTests SmartSortTests LayoutTests ExternalTests PresetTests InventoryTests NativePlacementTests ResizeTests LooseGridTests MenuDeadlineTests'.Split(' ')
     foreach($suite in $units){
         $out=".test\$suite.exe"
-        & $csc @flags /target:exe "/out:$out" "tests\$suite.cs" SmartSort.cs Presets.cs Layout.cs Inventory.cs ExternalItems.cs NativePlacement.cs ResizeGeometry.cs ..\Catalog.cs ..\Groups.cs
+        & $csc @flags /target:exe "/out:$out" "tests\$suite.cs" SmartSort.cs Presets.cs Layout.cs Inventory.cs ExternalItems.cs NativePlacement.cs ResizeGeometry.cs LooseGrid.cs ShellMenu.cs ..\Catalog.cs ..\Groups.cs
         if($LASTEXITCODE -ne 0){throw "无法编译 $suite"}
         & ".\$out"
         if($LASTEXITCODE -ne 0){throw "$suite 未通过"}

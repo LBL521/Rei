@@ -67,28 +67,50 @@ namespace Shelf.Edge
             }
             return -1;
         }
-        internal List<TileEntry> SearchMatches(string query,bool includePersonal)
+        // These rows live only while search is open. Rebuild on a desktop
+        // change or a privacy toggle, but not on every IME keystroke.
+        sealed class SearchRow
         {
-            var tokens=SearchKey(query??"").Split((char[])null,StringSplitOptions.RemoveEmptyEntries);
-            var scores=new List<KeyValuePair<int,TileEntry>>();
+            internal TileEntry Item;
+            internal string Group,Place;
+            internal int Priority;
+            string nameKey,groupKey,kindKey;
+            public override string ToString(){return Item.Name+"  "+Group+"  "+Place;}
+            internal int Score(string[] tokens){
+                if(tokens.Length==0)return Priority;
+                if(nameKey==null){
+                    nameKey=SearchKey(Item.Name);
+                    groupKey=SearchKey(Group);
+                    string type=Item.Folder?"文件夹 目录":Item.Link?"软件 应用 快捷方式":"文件";
+                    string ext=Item.Path.StartsWith(":")?"":Path.GetExtension(Item.Path);
+                    kindKey=SearchKey(type+" "+ext+" "+(Item.External?"外部":"桌面"));
+                }
+                int score=Priority;
+                foreach(string token in tokens){
+                    int rank=SearchScore(nameKey,groupKey,kindKey,token);
+                    if(rank<0)return -1;
+                    score+=rank;
+                }
+                return score;
+            }
+        }
+        IEnumerable<SearchRow> SearchRows(bool includePersonal)
+        {
             foreach(var item in DesktopEntries()){
                 if(item.Personal&&!includePersonal)continue;
-                int score=item.Path==":papers"?3:prefs.Star(item)!=0?2:item.Path.StartsWith(":")?1:0;
-                if(tokens.Length>0){
-                    var name=SearchKey(item.Name);
-                    var group=SearchKey(SearchGroup(item));
-                    string type=item.Folder?"文件夹 目录":item.Link?"软件 应用 快捷方式":"文件";
-                    string ext=item.Path.StartsWith(":")?"":Path.GetExtension(item.Path);
-                    var kind=SearchKey(type+" "+ext+" "+(item.External?"外部":"桌面"));
-                    foreach(string token in tokens){
-                        int rank=SearchScore(name,group,kind,token);
-                        if(rank<0){score=-1;break;}
-                        score+=rank;
-                    }
-                }
-                if(score>=0)scores.Add(new KeyValuePair<int,TileEntry>(score,item));
+                yield return new SearchRow{Item=item,Group=SearchGroup(item),Place=SearchLocation(item),
+                    Priority=item.Path==":papers"?3:prefs.Star(item)!=0?2:item.Path.StartsWith(":")?1:0};
             }
-            return scores.OrderByDescending(p=>p.Key).Select(p=>p.Value).ToList();
+        }
+        static IEnumerable<SearchRow> RankRows(IEnumerable<SearchRow> rows,string query)
+        {
+            var tokens=SearchKey(query??"").Split((char[])null,StringSplitOptions.RemoveEmptyEntries);
+            return rows.Select(r=>new KeyValuePair<int,SearchRow>(r.Score(tokens),r))
+                .Where(p=>p.Key>=0).OrderByDescending(p=>p.Key).Select(p=>p.Value);
+        }
+        internal List<TileEntry> SearchMatches(string query,bool includePersonal)
+        {
+            return RankRows(SearchRows(includePersonal),query).Select(r=>r.Item).ToList();
         }
 
         // Leave Chinese candidate selection and composition keys to the IME.
@@ -119,6 +141,9 @@ namespace Shelf.Edge
             readonly int width,row,footer;
             static readonly Color Ink=Color.FromArgb(25,40,48),Quiet=Color.FromArgb(91,108,118),
                 Accent=Color.FromArgb(12,111,96),Wash=Color.FromArgb(228,244,239),Mist=Color.FromArgb(244,247,248);
+            enum ResultAction {Open,Folder,Desktop}
+            ResultAction downAction;
+            List<SearchRow> rows;
             int hovered=-1,down=-1;
             int P(int n){return desk.Px(n);}
             Font Typeface(int size,bool bold){
@@ -162,29 +187,32 @@ namespace Shelf.Edge
                 status.SetBounds(P(20),P(63),width-P(190),P(37));
                 personal.Text="包含个人资料";personal.Font=small;personal.ForeColor=Quiet;
                 personal.SetBounds(width-P(143),P(64),P(128),P(35));
-                personal.CheckedChanged+=delegate{UpdateMatches(false);input.Focus();};
+                personal.CheckedChanged+=delegate{rows=null;UpdateMatches(false);input.Focus();};
                 results.BorderStyle=Forms.BorderStyle.None;
                 results.DrawMode=Forms.DrawMode.OwnerDrawFixed;
                 results.IntegralHeight=false;results.ItemHeight=row;
                 results.AccessibleName="桌面搜索结果";results.Cursor=Forms.Cursors.Hand;
+                results.AccessibleDescription="Enter 打开，Ctrl+Enter 在文件夹中定位，Shift+Enter 在桌面上找图标";
                 results.SetBounds(P(10),P(102),width-P(20),count*row);
                 results.DrawItem+=DrawRow;
                 results.MouseMove+=delegate(object s,Forms.MouseEventArgs e){
                     int n=results.IndexFromPoint(e.Location);
-                    if(hovered!=n){hovered=n;results.Invalidate();}
+                    SetHover(n);
                 };
-                results.MouseLeave+=delegate{hovered=-1;results.Invalidate();};
+                results.MouseLeave+=delegate{SetHover(-1);};
                 results.MouseDown+=delegate(object s,Forms.MouseEventArgs e){
                     down=e.Button==Forms.MouseButtons.Left?results.IndexFromPoint(e.Location):-1;
+                    downAction=ActionAt(e.X);
                 };
                 results.MouseUp+=delegate(object s,Forms.MouseEventArgs e){
                     int index=down;down=-1;
-                    if(index<0||e.Button!=Forms.MouseButtons.Left||index!=results.IndexFromPoint(e.Location))return;
+                    if(index<0||e.Button!=Forms.MouseButtons.Left||index!=results.IndexFromPoint(e.Location)
+                        ||!results.ClientRectangle.Contains(e.Location)||downAction!=ActionAt(e.X))return;
                     results.SelectedIndex=index;
-                    OpenSelected(e.X>=results.ClientSize.Width-P(76));
+                    OpenSelected(downAction);
                 };
                 empty.Bounds=results.Bounds;empty.ForeColor=Quiet;empty.TextAlign=ContentAlignment.MiddleCenter;
-                empty.Text="桌面上没有匹配项\n\n试试更短的关键词、文件后缀或分组名称";
+                empty.Text="桌面上没有匹配项\n\n试试更短的关键词";
                 Controls.AddRange(new Forms.Control[]{input,personal,results,empty,close,status});
                 if(!desk.test)ActiveControl=input;
                 UpdateMatches(false);
@@ -211,31 +239,40 @@ namespace Shelf.Edge
             internal void FocusSearch(){Activate();input.Focus();input.SelectAll();}
             internal void UpdateMatches(bool preserve){
                 if(IsDisposed||Disposing)return;
-                var current=results.SelectedItem as Row;
+                var current=results.SelectedItem as SearchRow;
                 string previous=preserve&&current!=null?current.Item.Path:null;
-                var list=desk.SearchMatches(input.Text,personal.Checked);
+                if(preserve||rows==null)rows=desk.SearchRows(personal.Checked).ToList();
+                var list=RankRows(rows,input.Text).ToList();
                 results.BeginUpdate();
                 try{
                     down=hovered=-1;
                     results.Items.Clear();
-                    foreach(var item in list)results.Items.Add(new Row{Item=item,Group=desk.SearchGroup(item),Place=desk.SearchLocation(item)});
-                    if(list.Count>0)results.SelectedIndex=Math.Max(0,list.FindIndex(t=>t.Path==previous));
+                    foreach(var result in list)results.Items.Add(result);
+                    if(list.Count>0)results.SelectedIndex=previous==null?0:Math.Max(0,list.FindIndex(r=>r.Item.Path==previous));
                 }finally{results.EndUpdate();}
                 results.Visible=list.Count>0;empty.Visible=list.Count==0;
                 status.Text=input.Text.Trim().Length==0?"桌面项目   "+list.Count:"找到 "+list.Count+" 项";
             }
-            sealed class Row {
-                internal TileEntry Item;
-                internal string Group,Place;
-                public override string ToString(){return Item.Name+"  "+Group+"  "+Place;}
+            void SetHover(int next){
+                if(hovered==next)return;
+                int previous=hovered;hovered=next;
+                if(previous>=0&&previous<results.Items.Count)results.Invalidate(results.GetItemRectangle(previous));
+                if(next>=0&&next<results.Items.Count)results.Invalidate(results.GetItemRectangle(next));
             }
-            void OpenSelected(bool reveal){
-                var current=results.SelectedItem as Row;
+            ResultAction ActionAt(int x){
+                int w=results.ClientSize.Width;
+                if(x>=w-P(78))return ResultAction.Desktop;
+                if(x>=w-P(146))return ResultAction.Folder;
+                return ResultAction.Open;
+            }
+            void OpenSelected(ResultAction action){
+                var current=results.SelectedItem as SearchRow;
                 if(current==null)return;
                 var item=current.Item;
                 if(item.Personal&&!personal.Checked)return;
-                if(item.Path.StartsWith(":"))reveal=false;
                 Close();
+                if(action==ResultAction.Desktop){desk.RevealOnDesktop(item);return;}
+                bool reveal=action==ResultAction.Folder&&!item.Path.StartsWith(":");
                 // Consent applies to this action only. Never turn on the desktop's
                 // global private-name switch simply because search was opened.
                 if(item.Personal&&!desk.privateShown)
@@ -253,8 +290,9 @@ namespace Shelf.Edge
                     if(results.Items.Count>0)results.SelectedIndex=Math.Max(0,Math.Min(results.Items.Count-1,i));
                     return true;
                 }
-                if(keys==(Forms.Keys.Control|Forms.Keys.Enter)){OpenSelected(true);return true;}
-                if(keys==Forms.Keys.Enter&&(input.Focused||results.Focused)){OpenSelected(false);return true;}
+                if(keys==(Forms.Keys.Shift|Forms.Keys.Enter)){OpenSelected(ResultAction.Desktop);return true;}
+                if(keys==(Forms.Keys.Control|Forms.Keys.Enter)){OpenSelected(ResultAction.Folder);return true;}
+                if(keys==Forms.Keys.Enter&&(input.Focused||results.Focused)){OpenSelected(ResultAction.Open);return true;}
                 return base.ProcessCmdKey(ref msg,keys);
             }
             void Caption(Graphics g,string label,Font font,Rectangle rect,Color tint,bool center=false){
@@ -291,24 +329,32 @@ namespace Shelf.Edge
             }
             void DrawRow(object sender,Forms.DrawItemEventArgs e){
                 if(e.Index<0||e.Index>=results.Items.Count)return;
-                var entry=(Row)results.Items[e.Index];var item=entry.Item;
-                int top=e.Bounds.Top,w=e.Bounds.Width;
+                var entry=(SearchRow)results.Items[e.Index];var item=entry.Item;
+                int top=e.Bounds.Top,w=results.ClientSize.Width;
                 var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
                 g.FillRectangle(Brushes.White,e.Bounds);
                 bool selected=(e.State&Forms.DrawItemState.Selected)!=0;
                 if(selected||hovered==e.Index)
                     Block(g,selected?Wash:Mist,new RectangleF(P(2),top+P(1),w-P(4),row-P(2)),P(10));
-                Bitmap picture;
-                if(!item.Path.StartsWith(":")&&desk.icons.TryGetValue(Key(item),out picture)&&picture!=null){
-                    g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-                    g.DrawImage(picture,new Rectangle(P(14),top+P(14),P(32),P(32)));
-                }else Placeholder(g,item,new Rectangle(P(14),top+P(14),P(32),P(32)));
-                int labelWidth=Math.Max(P(100),w-P(238));
-                Caption(g,item.Name,normal,new Rectangle(P(58),top+P(8),labelWidth,P(23)),Ink);
-                Caption(g,entry.Place,small,new Rectangle(P(58),top+P(31),labelWidth,P(20)),Quiet);
-                Caption(g,entry.Group,small,new Rectangle(w-P(173),top,P(92),row),Quiet,true);
-                string action=item.Path.StartsWith(":")?"打开":"定位";
-                Caption(g,action,small,new Rectangle(w-P(76),top,P(69),row),Accent,true);
+                bool narrow=w<P(460),showIcon=w>=P(320);
+                if(showIcon){
+                    var box=new Rectangle(P(14),top+P(14),P(32),P(32));
+                    Bitmap picture;
+                    if(!item.Path.StartsWith(":")&&desk.icons.TryGetValue(Key(item),out picture)&&picture!=null){
+                        g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                        g.DrawImage(picture,box);
+                    }else Placeholder(g,item,box);
+                }
+                int left=P(showIcon?58:10),labelWidth=Math.Max(1,w-P(narrow?150:248)-left);
+                Caption(g,item.Name,normal,new Rectangle(left,top+P(8),labelWidth,P(23)),Ink);
+                string detail=narrow?entry.Group+" · "+entry.Place:entry.Place;
+                Caption(g,detail,small,new Rectangle(left,top+P(31),labelWidth,P(20)),Quiet);
+                if(!narrow)Caption(g,entry.Group,small,new Rectangle(w-P(242),top,P(92),row),Quiet,true);
+                string action=item.Path.StartsWith(":")?"打开":"文件位置";
+                Caption(g,action,small,new Rectangle(w-P(146),top,P(68),row),Accent,true);
+                var button=new Rectangle(w-P(74),top+P(14),P(63),P(32));
+                Block(g,selected?Accent:Wash,button,P(8));
+                Caption(g,"找图标",small,button,selected?Color.White:Accent,true);
             }
             protected override void OnPaint(Forms.PaintEventArgs e){
                 base.OnPaint(e);
@@ -322,7 +368,9 @@ namespace Shelf.Edge
                     g.DrawEllipse(pen,P(21),P(20),P(16),P(16));
                     g.DrawLine(pen,P(35),P(34),P(41),P(40));
                 }
-                Caption(g,"↑ ↓  选择       Enter  打开       Ctrl + Enter  定位",
+                string keys=width>=P(546)?"↑ ↓  选择      Enter  打开      Ctrl+Enter  文件位置      Shift+Enter  找图标":
+                    width>=P(400)?"Enter  打开      Shift+Enter  找图标":"Shift+Enter  找图标";
+                Caption(g,keys,
                     small,new Rectangle(P(21),footer+P(3),width-P(42),P(46)),Quiet);
             }
             protected override void Dispose(bool disposing){

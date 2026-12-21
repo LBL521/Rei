@@ -22,6 +22,19 @@ namespace Shelf.Edge
     }
 
     // A path is a label here. No move/copy/rename/delete operation on a desktop item.
+    internal sealed class TabPanel
+    {
+        internal readonly List<int> Tabs=new List<int>();
+        internal Placement Box=new Placement();
+        internal int Active;
+        internal bool Peek;
+        internal DateTime CloseAt;
+        internal TabPanel Copy(){
+            var p=new TabPanel{Box=Box.Copy(),Active=Active,Peek=Peek,CloseAt=CloseAt};
+            p.Tabs.AddRange(Tabs);return p;
+        }
+    }
+
     internal sealed class Layout
     {
         internal static readonly string[] Titles={"学业","创作","软件","娱乐","其他"};
@@ -35,6 +48,103 @@ namespace Shelf.Edge
         internal readonly HashSet<string> Standalone=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         internal readonly Dictionary<string,System.Drawing.PointF> Loose=new Dictionary<string,System.Drawing.PointF>(StringComparer.OrdinalIgnoreCase);
         internal string Mode="";
+        // Panel geometry never overwrites the user's independent group layout.
+        internal readonly List<TabPanel> Panels=new List<TabPanel>();
+        internal readonly int[] Pages=new int[Limit];
+        internal bool Tabbed,AutoFold;
+        internal string Surface="mist";
+        internal int Opacity=54;
+        internal TabPanel Panel(int n){
+            foreach(var panel in Panels)if(panel.Tabs.Contains(n))return panel;
+            return null;
+        }
+        internal void DropTab(int n)
+        {
+            foreach(var p in Panels){
+                int at=p.Tabs.IndexOf(n);
+                if(at>=0)p.Tabs.RemoveAt(at);
+                if(p.Active==n&&p.Tabs.Count!=0)p.Active=p.Tabs[Math.Min(at<0?0:at,p.Tabs.Count-1)];
+                for(int k=0;k<p.Tabs.Count;k++)if(p.Tabs[k]>n)p.Tabs[k]--;
+                if(p.Active>n)p.Active--;
+            }
+            Panels.RemoveAll(p=>p.Tabs.Count==0);
+            Array.Copy(Pages,n+1,Pages,n,Limit-1-n);Pages[Limit-1]=0;
+        }
+        internal static void ClampPanel(Placement p,double width,double height)
+        {
+            width=Screen(width);height=Screen(height);
+            p.Width=Bound(p.Width,MinWidth,width);p.Height=Bound(p.Height,MinHeight,height);
+            p.Left=Bound(p.Left,0,width-p.Width);
+            p.Top=Bound(p.Top,0,height-Visible(p));
+        }
+        internal void DefaultPanels(double w,double h)
+        {
+            Panels.Clear();
+            int count=Places.Length;
+            if(count==0)return;
+            int columns=count>1&&w>=480?2:1;
+            double margin=w<680?8:22;
+            double width=Math.Min(388,Math.Min(w*.32,(w-3*margin)/columns));
+            width=Math.Max(Math.Min(320,(w-3*margin)/columns),width);
+            double height=Math.Min(380,h-2*margin);
+            for(int i=0;i<columns;i++){
+                var p=new TabPanel{Active=i,Box=new Placement{Left=i==0?margin:w-margin-width,Top=margin,Width=width,Height=height}};
+                ClampPanel(p.Box,w,h);
+                for(int k=i;k<count;k+=columns)p.Tabs.Add(k);
+                Panels.Add(p);
+            }
+        }
+        void ReadPanels(XmlElement root)
+        {
+            string tabs=root.GetAttribute("tabs");
+            Tabbed=tabs=="1"||(tabs==""&&!NativeIcons&&Mode=="focus"&&Sorted);
+            AutoFold=root.GetAttribute("autoFold")=="1";
+            string surface=root.GetAttribute("surface");
+            Surface=surface=="clear"||surface=="dark"||surface=="mist"?surface:Airy?"mist":"dark";
+            int opacity;
+            Opacity=Int32.TryParse(root.GetAttribute("opacity"),out opacity)?Math.Max(0,Math.Min(90,opacity)):Airy?54:70;
+            var seen=new HashSet<int>();
+            foreach(XmlElement panel in root.SelectNodes("panel")){
+                var p=new TabPanel();var b=p.Box;
+                if(!Number(panel,"x",out b.Left)||!Number(panel,"y",out b.Top)||
+                   !Number(panel,"w",out b.Width)||!Number(panel,"h",out b.Height)||!Defined(b))continue;
+                b.Collapsed=panel.GetAttribute("fold")=="1";
+                foreach(XmlElement tab in panel.SelectNodes("tab")){
+                    int index,page;
+                    if(!Int32.TryParse(tab.GetAttribute("id"),out index)||index<0||index>=Places.Length||!seen.Add(index))continue;
+                    p.Tabs.Add(index);
+                    if(Int32.TryParse(tab.GetAttribute("page"),out page)&&page>=0&&page<100000)Pages[index]=page;
+                }
+                if(p.Tabs.Count==0)continue;
+                if(!Int32.TryParse(panel.GetAttribute("active"),out p.Active)||!p.Tabs.Contains(p.Active))p.Active=p.Tabs[0];
+                Panels.Add(p);
+            }
+            if(seen.Count!=Places.Length)Panels.Clear();
+        }
+        void WritePanels(XmlWriter writer)
+        {
+            writer.WriteAttributeString("tabs",Tabbed?"1":"0");
+            writer.WriteAttributeString("autoFold",AutoFold?"1":"0");
+            writer.WriteAttributeString("surface",Surface);
+            writer.WriteAttributeString("opacity",Opacity.ToString(CultureInfo.InvariantCulture));
+            foreach(var p in Panels){
+                var b=p.Box;
+                writer.WriteStartElement("panel");
+                writer.WriteAttributeString("x",XmlConvert.ToString(b.Left));
+                writer.WriteAttributeString("y",XmlConvert.ToString(b.Top));
+                writer.WriteAttributeString("w",XmlConvert.ToString(b.Width));
+                writer.WriteAttributeString("h",XmlConvert.ToString(b.Height));
+                writer.WriteAttributeString("fold",b.Collapsed?"1":"0");
+                writer.WriteAttributeString("active",XmlConvert.ToString(p.Active));
+                foreach(int n in p.Tabs){
+                    if(n<0||n>=Places.Length)continue;
+                    writer.WriteStartElement("tab");
+                    writer.WriteAttributeString("id",XmlConvert.ToString(n));
+                    writer.WriteAttributeString("page",XmlConvert.ToString(Pages[n]));writer.WriteEndElement();
+                }
+                writer.WriteEndElement();
+            }
+        }
         internal readonly string FileName;
         internal bool Broken, ClickOnly, Bottom, NewItemsReady, DesktopOnDisband, Sorted;
         internal bool Clean=true, Locked, Airy=true, Follow=true, ManualOnly, NativeIcons=true;
@@ -93,6 +203,7 @@ namespace Shelf.Edge
                     if(p.Template<Titles.Length && !seen.Add(p.Template))p.Template=Titles.Length;
                     if(p.Home!=null)p.Home.Template=p.Template;
                 }
+                ReadPanels(root);
                 foreach(XmlElement tag in root.SelectNodes("label")){
                     int bucket;long pin;
                     string path=tag.GetAttribute("key");
@@ -274,6 +385,9 @@ namespace Shelf.Edge
         {
             int n=Places.Length;
             if(n>=Limit)return -1;
+            if(Panels.Count!=0){
+                var dest=Panels.OrderBy(p=>p.Tabs.Count).First();dest.Tabs.Add(n);dest.Active=n;
+            }
             Array.Resize(ref Places,n+1);
             Places[n]=new Placement{Name=(name??"").Trim(),Template=Titles.Length};
             Arrange(w,h,false);
@@ -298,6 +412,7 @@ namespace Shelf.Edge
             if(n<0 || n>=Places.Length || Places.Length<=1)return false;
             // Freeze membership before the slot numbers and template map change.
             if(members!=null)foreach(var item in members)Standalone.Add(item.Path);
+            DropTab(n);
             Array.Copy(Places,n+1,Places,n,Places.Length-1-n);
             Array.Resize(ref Places,Places.Length-1);
             int fallback=Destination(4);
@@ -318,6 +433,7 @@ namespace Shelf.Edge
             if(Places.Length!=1)throw new InvalidOperationException();
             foreach(var t in entries)Standalone.Add(t.Path);
             Standalone.UnionWith(Labels.Keys);
+            Panels.Clear();Array.Clear(Pages,0,Pages.Length);
             Places=new Placement[0];
             ManualOnly=NativeIcons=DesktopOnDisband=true;
         }
@@ -335,7 +451,7 @@ namespace Shelf.Edge
         {
             if(group<0 || group>=Places.Length)throw new ArgumentOutOfRangeException();
             Standalone.Remove(item.Path);
-            if(!ManualOnly && !item.External && Destination(item.Group)==group && star==0) Labels.Remove(item.Path);
+            if(!ManualOnly && !item.External && !item.Path.StartsWith(":") && Destination(item.Group)==group && star==0) Labels.Remove(item.Path);
             else Labels[item.Path]=new Mark{Bucket=group,Pin=star,External=item.External,Folder=item.Folder};
         }
         internal bool HasExternal(string path)
@@ -431,6 +547,7 @@ namespace Shelf.Edge
                     w.WriteAttributeString("desktopOnDisband",DesktopOnDisband?"1":"0");
                     if(Sorted)w.WriteAttributeString("sorted","1");
                     w.WriteAttributeString("icons",NativeIcons?"windows":"managed");
+                    WritePanels(w);
                     for(int i=0;i<Places.Length;i++){
                         var p=Places[i];
                         if(p==null)continue;

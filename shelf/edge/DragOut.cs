@@ -35,10 +35,14 @@ namespace Shelf.Edge
         bool DesktopSpace(PointF at){return PointTarget(at)==Spot.Desktop;}
         void PutOnDesktop(TileEntry item,PointF? at)
         {
-            if(item.Path.StartsWith(":")||!InGroup(item))return;
+            if(!InGroup(item))return;
             PointF saved;bool had=prefs.Loose.TryGetValue(item.Path,out saved);
             prefs.Standalone.Add(item.Path);
-            if(!prefs.NativeIcons&&at.HasValue)prefs.Loose[item.Path]=CenterIcon(at.Value,work);
+            if(!prefs.NativeIcons&&at.HasValue){
+                var requested=CenterIcon(at.Value,work);
+                PointF snapped;
+                prefs.Loose[item.Path]=NearestLoose(requested,null,out snapped)?snapped:requested;
+            }
             undo=delegate{
                 prefs.Standalone.Remove(item.Path);
                 if(had)prefs.Loose[item.Path]=saved;else prefs.Loose.Remove(item.Path);
@@ -49,6 +53,7 @@ namespace Shelf.Edge
         Layer dragPicture;
         void HideDragPicture()
         {
+            ClearMark();
             if(dragPicture!=null){dragPicture.Dispose();dragPicture=null;}
         }
         void MovePicture(TileEntry t)
@@ -56,10 +61,10 @@ namespace Shelf.Edge
             if(test||prefs.NativeIcons)return;
             // Match the artwork to the eventual drop position and retain the
             // grab offset when moving an existing loose icon.
-            var at=looseHeld==null?CenterIcon(Pointer(),work):looseNext;
+            var at=looseHeld==null?CenterIcon(Pointer(),work):loosePointer;
             const int width=38,height=36;
             var dest=LooseLocation(new PointF(at.X+(LooseSize-width)/2,at.Y+(LooseSize-70)/2-1));
-            if(dragPicture!=null){dragPicture.Location=dest;return;}
+            if(dragPicture!=null){if(dragPicture.Location!=dest)dragPicture.Location=dest;return;}
             dragPicture=new Layer("Rei · 拖动"){AllowDrop=false,Location=dest,PassPointer=true};
             dragPicture.SetBlend(156);
             using(var frame=new Bitmap(Px(width),Px(height),PixelFormat.Format32bppPArgb)){
@@ -73,17 +78,20 @@ namespace Shelf.Edge
                 dragPicture.Present(frame);
             }
             var top=looseTiles.LastOrDefault(l=>l.Win.Visible);
-            dragPicture.Put(top==null?order.Last().Win.Handle:top.Win.Handle);
+            dragPicture.Put(top==null?order.Last(IsTabVisible).Win.Handle:top.Win.Handle);
         }
         void Aim(Motion m,PointF at,Spot spot)
         {
-            var over=(test||spot==Spot.Group)?order.LastOrDefault(z=>LooseGroup(z).Contains(at)):null;
-            m.DesktopDrop=over==null&&spot==Spot.Desktop;
+            var over=(test||spot==Spot.Group)?GroupAt(at):null;
+            m.DesktopDrop=over==null&&(spot==Spot.Desktop||spot==Spot.Group&&OnOtherTile(at));
             m.End=at;
+            PointF cell;
+            if(m.DesktopDrop&&!prefs.NativeIcons&&NearestLoose(CenterIcon(at,work),null,out cell))MarkGrid(cell);
+            else ClearMark();
             if(over==m.Source)over=null;
             if(over==m.Over)return;
             var old=m.Over;m.Over=over;
-            if(old!=null)Paint(old);if(over!=null)Paint(over);
+            if(ActiveHost(old)!=ActiveHost(over))PaintTarget(old);PaintTarget(over);
         }
         const Forms.DragDropEffects ExportEffects=Forms.DragDropEffects.Copy;
         static Forms.DataObject DropPayload(TileEntry t)

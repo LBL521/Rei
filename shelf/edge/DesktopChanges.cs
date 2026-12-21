@@ -59,7 +59,10 @@ namespace Shelf.Edge {
                         if(prefs.Relabel(r.OldFullPath,path)){undo=null;renamePending=true;}
                     }else if(e.ChangeType==WatcherChangeTypes.Created){
                         var pt=Pointer();
-                        incoming[path]=!prefs.NativeIcons&&work.Contains(pt)&&DesktopSpace(pt)?CenterIcon(pt,work):PointF.Empty;
+                        bool desktop=!prefs.NativeIcons&&work.Contains(pt)&&DesktopSpace(pt);
+                        incoming[path]=desktop?CenterIcon(pt,work):PointF.Empty;
+                        if(desktop&&incoming.Count==1)NoticeFolder(path);
+                        else freshFolder=null;
                     }else if(e.ChangeType==WatcherChangeTypes.Deleted)incoming.Remove(path);
                 }
                 if(!changes.Enabled)burst=DateTime.UtcNow;
@@ -99,7 +102,10 @@ namespace Shelf.Edge {
             if(!test&&next.Skipped==0&&(placed||migrate||restored||renamePending)){
                 prefs.NewItemsReady=true;Save();
             }
-            fitPending=prefs.NativeIcons;
+            if(prefs.NativeIcons){
+                if(!geometryKnown||parked||zones.Count!=prefs.Places.Length)fitPending=true;
+                else QueueFit(420);
+            }
             PruneIcons();Rebuild();
         }
     }

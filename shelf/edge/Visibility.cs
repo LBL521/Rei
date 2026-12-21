@@ -16,16 +16,27 @@ namespace Shelf.Edge
         [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
         [DllImport("user32.dll",EntryPoint="SystemParametersInfoW")]
         static extern bool ReadAnimation(uint action,uint parameter,out int enabled,uint flags);
-        IntPtr visibilityHook,visibilityList,visibilityView;
+        IntPtr visibilityHook,visibilityList,visibilityView,geometryHook;
 #if !EDGE_PROBE
         VisibilityEvent visibilityEvent;
 #endif
-        bool visibilityQueued;
+        bool visibilityQueued,geometryQueued;
+#if !EDGE_PROBE
+        bool watchNative;
+        IntPtr lastShellList;
+#endif
         void WatchVisibility(IntPtr host)
         {
 #if !EDGE_PROBE
             var list=host==IntPtr.Zero?IntPtr.Zero:Desktop.ListFor(host);
-            if(list==visibilityList&&visibilityHook!=IntPtr.Zero)return;
+            if(list==visibilityList&&visibilityHook!=IntPtr.Zero&&prefs.NativeIcons==watchNative)return;
+            if(prefs.NativeIcons&&list!=IntPtr.Zero&&lastShellList!=IntPtr.Zero&&list!=lastShellList&&geometryKnown){
+                // A restarted shell can recreate its desktop view between two
+                // polls, without changing the working area or monitor count.
+                geometryVersion++;geometryKnown=false;fitFailures=0;
+                QueueFit(350);Status("explorer-view-changed");
+            }
+            if(list!=IntPtr.Zero)lastShellList=list;
             StopVisibilityEvents();
             if(list!=IntPtr.Zero){
                 uint owner;
@@ -34,20 +45,30 @@ namespace Shelf.Edge
                     visibilityList=list;visibilityView=GetParent(list);
                     if(visibilityEvent==null)visibilityEvent=OnDesktopVisibility;
                     visibilityHook=SetWinEventHook(0x8002,0x8003,IntPtr.Zero,visibilityEvent,owner,thread,2);
+                    watchNative=prefs.NativeIcons;
+                    if(prefs.NativeIcons)geometryHook=SetWinEventHook(0x800b,0x800b,IntPtr.Zero,visibilityEvent,owner,thread,2);
                 }
             }
             // Avoid a delayed response even where accessibility events are unavailable.
-            int interval=visibilityHook==IntPtr.Zero&&list!=IntPtr.Zero?65:330;
+            int interval=visibilityHook==IntPtr.Zero&&list!=IntPtr.Zero?65:prefs.NativeIcons?600:330;
             if(guard.Interval!=interval)guard.Interval=interval;
 #endif
         }
         void StopVisibilityEvents()
         {
             if(visibilityHook!=IntPtr.Zero)UnhookWinEvent(visibilityHook);
-            visibilityHook=visibilityList=visibilityView=IntPtr.Zero;
+            if(geometryHook!=IntPtr.Zero)UnhookWinEvent(geometryHook);
+            geometryHook=visibilityHook=visibilityList=visibilityView=IntPtr.Zero;
         }
         void OnDesktopVisibility(IntPtr hook,uint kind,IntPtr window,int obj,int child,uint thread,uint time)
         {
+            if(!ended&&hook==geometryHook&&kind==0x800b){
+                if(!geometryQueued&&window==visibilityList&&(obj==0||obj==-4)){
+                    geometryQueued=true;
+                    Post(delegate{geometryQueued=false;QueueFit(360);});
+                }
+                return;
+            }
             if(ended||hook!=visibilityHook||obj!=0||child!=0||visibilityQueued||
                (window!=visibilityList&&window!=visibilityView))return;
             // Never call back into the shell in the accessibility callback.
@@ -83,7 +104,7 @@ namespace Shelf.Edge
                 // Re-upload only on platforms rejecting an alpha-only change.
                 foreach(var z in zones){
                     z.Painted=null;
-                    if(!parked&&(!stacked||z.N==0))Paint(z);
+                    if(!parked&&IsTabVisible(z))Paint(z);
                 }
                 foreach(var a in looseTiles)a.Painted=-1;
                 if(!parked)DrawLoose();
@@ -92,7 +113,7 @@ namespace Shelf.Edge
         void FadeOutGroups()
         {
             if(parked)return;
-            Transition(0);
+            ClearMark();Transition(0);
         }
         void FadeInGroups()
         {

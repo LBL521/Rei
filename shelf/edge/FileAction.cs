@@ -5,7 +5,6 @@ using System.Linq;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
 using Forms=System.Windows.Forms;
 
 namespace Shelf.Edge
@@ -14,7 +13,7 @@ namespace Shelf.Edge
     // closes. Explorer plug-ins are not retained by the desktop renderer.
     internal static class FileAction
     {
-        internal const int More=10,Rename=11,Refresh=12,Failed=13,Missing=14;
+        internal const int More=10,Rename=11,Refresh=12,Failed=13,Missing=14,NoProperties=15,MenuTimedOut=16;
         internal const string Bin="::{645FF040-5081-101B-9F08-00AA002F954E}";
         internal const string Computer="::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
         internal static int Run(string[] args)
@@ -25,26 +24,34 @@ namespace Shelf.Edge
                 string file;
                 using(var r=new StreamReader(Console.OpenStandardInput(),new UTF8Encoding(false,true)))file=r.ReadLine();
                 if(string.IsNullOrEmpty(file)||file.Length>32768)return Failed;
+                string action=args[1];
                 bool special=file==Bin||file==Computer;
-                var item=special?null:Inventory.Dropped(file);
-                if(!special&&item==null)return Missing;
+                TileEntry item;
+                // This is the isolated --file-action process only. Time out
+                // before the menu is shown, never during an invocation.
+                using(var loading=action=="menu"?new ShellMenu.LoadDeadline(8000,
+                    delegate{Environment.Exit(MenuTimedOut);}):null){
+                    item=special?null:Inventory.Dropped(file);
+                    if(!special&&item==null)return Missing;
+                    if(action=="menu"||action=="test-menu-properties"){
+                        action=ShellMenu.Show(file,new Point(x,y),args[4]=="1",action=="test-menu-properties",loading);
+                        if(loading!=null&&!loading.Ready())return MenuTimedOut;
+                        if(action==null)return 0;
+                        if(action=="organize")return More;
+                        if(action=="fallback")return Failed;
+                        if(action=="rename")return special?Failed:Rename;
+                    }
+                }
                 // Read-only integration check, including Unicode transport to a real STA.
-                if(args[1]=="probe"){
+                if(action=="probe"){
                     var verbs=ShellMenu.Probe(file);
                     return new[]{"copy","cut","rename","delete","properties"}.All(v=>verbs.Contains(v))?0:Failed;
                 }
-                string action=args[1];
-                if(action=="menu"){
-                    action=ShellMenu.Show(file,new Point(x,y),args[4]=="1");
-                    if(action==null)return 0;
-                    if(action=="organize")return More;
-                    if(action=="fallback")return Failed;
-                    if(action=="rename")return special?Failed:Rename;
-                }
+                if(action=="properties"&&!special)return ShellMenu.Properties(file)?0:NoProperties;
                 if(action=="delete"){
                     if(special||!Inventory.Available(item))return Missing;
                     string label=item.Link?"快捷方式":item.Folder?"文件夹及其内容":"文件";
-                    string note=item.External?"这会删除原位置的"+label+"。只想取消收纳，请选择「Rei 桌面收纳」里的「移除入口」。":
+                    string note=item.External?"这会删除原位置的"+label+"。只想取消收纳，请选择「Rei」里的「移除入口」。":
                         item.Shared?"公共桌面的其他用户也会受到影响。":"Windows 将按系统设置处理删除。";
                     var result=Forms.MessageBox.Show("确定删除这个"+label+"吗？\r\n\r\n"+file+"\r\n\r\n"+note,
                         "确认删除"+label,Forms.MessageBoxButtons.YesNo,Forms.MessageBoxIcon.Warning,Forms.MessageBoxDefaultButton.Button2);
@@ -78,6 +85,7 @@ namespace Shelf.Edge
 
     internal sealed partial class EdgeApp
     {
+        int shellTasks,shellRequest;
         void FileMenu(TileEntry t){FileCommand(t,"menu",Forms.Cursor.Position);}
         void Organize(TileEntry t)
         {
@@ -97,14 +105,49 @@ namespace Shelf.Edge
             }
             if(command=="rename"){Post(delegate{RenameItem(item);});return;}
             if(popup!=null)popup.Close();
+            if(shellTasks>=4){Alert("已有多个系统菜单或属性窗口打开。请先关闭其中一个。");return;}
+            int request=++shellRequest;
+            Process child=null;
             try{
-                var p=FileAction.Start(path,command,at,(Forms.Control.ModifierKeys&Forms.Keys.Shift)!=0);
-                ThreadPool.QueueUserWorkItem(delegate{
+                child=FileAction.Start(path,command,at,(Forms.Control.ModifierKeys&Forms.Keys.Shift)!=0);
+                shellTasks++;
+                child.Exited+=delegate{
                     int result=FileAction.Failed;
-                    try{using(p){p.WaitForExit();result=p.ExitCode;}}catch(Exception){}
-                    if(result!=0)Post(delegate{CommandDone(item,command,result);});
-                });
-            }catch(Exception){CommandDone(item,command,FileAction.Failed);}
+                    try{using(child){result=child.ExitCode;}}catch(Exception){}
+                    Post(delegate{
+                        shellTasks--;
+                        if(result==0)return;
+                        // Don't pop up a stale error over a later right click.
+                        if(request!=shellRequest&&(result==FileAction.Failed||result==FileAction.MenuTimedOut||
+                           result==FileAction.NoProperties))return;
+                        CommandDone(item,command,result);
+                    });
+                };
+                child.EnableRaisingEvents=true;
+            }catch(Exception){
+                if(child!=null){shellTasks--;child.Dispose();}
+                CommandDone(item,command,FileAction.Failed);
+            }
+        }
+        void PropertyOptions(TileEntry t)
+        {
+            if(t.Path.StartsWith(":")||t.Personal&&!privateShown){
+                Alert("Windows 未能显示属性。可以在资源管理器中重试。");return;
+            }
+            if(popup!=null||menu!=null&&menu.Visible)return;
+            var strip=new Forms.ContextMenuStrip{ShowImageMargin=false};
+            popup=strip;
+            strip.Closed+=delegate{
+                if(popup==strip)popup=null;
+                Post(strip.Dispose);
+            };
+            strip.Items.Add("未能显示属性").Enabled=false;
+            Option(strip.Items,"在文件夹中选中原文件",delegate{Act(t,true);});
+            Option(strip.Items,"重试打开属性",delegate{
+                // Option holds the input guard until its callback returns.
+                Post(delegate{FileCommand(t,"properties",Forms.Cursor.Position);});
+            });
+            strip.Show(Forms.Cursor.Position);away=0;dismiss.Start();
         }
         void CommandDone(TileEntry t,string action,int result)
         {
@@ -126,6 +169,12 @@ namespace Shelf.Edge
             }
             if(result==FileAction.Rename){RenameItem(t);return;}
             if(result==FileAction.More){Organize(t);return;}
+            if(result==FileAction.NoProperties||action=="properties"){PropertyOptions(t);return;}
+            if(result==FileAction.MenuTimedOut){
+                Alert("系统菜单加载超时，已停止等待。可重新右键，或选择「在文件夹中显示」。");
+                if(popup==null&&(menu==null||!menu.Visible)&&(!t.Personal||privateShown))Organize(t);
+                return;
+            }
             if(action=="menu"){
                 Alert("未能加载系统菜单。可选「在文件夹中显示」进行操作。");Organize(t);
             }else Alert("Windows 未能完成操作。请在文件所在的文件夹中重试。");

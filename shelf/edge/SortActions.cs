@@ -13,14 +13,15 @@ namespace Shelf.Edge
         {
             if(test||drag!=null||looseHeld!=null)return;
             if(confirm)Reload();
-            if(inventory.Skipped!=0||prefs.Broken||!Covered()){
+            if(inventory.Skipped!=0||prefs.Broken||(!prefs.NativeIcons&&!Covered())){
                 Alert("有桌面项目暂时无法识别，请刷新后再整理。");return;
             }
             var plan=new SmartSort(DesktopEntries());
             if(plan.Count==0)return;
             if(confirm){
                 string prompt="将按名称和文件类型重新整理 "+plan.Count+" 项，替换当前分组。\n\n"+plan.Summary()+
-                    "\n\n只在组内显示已收纳的图标，原文件保持原位。独立图标由收纳程序显示和拖动。"+
+                    (prefs.NativeIcons?"\n\n分组只添加入口，Windows 原图标和文件都保留在原位。":
+                    "\n\n只在组内显示已收纳的图标，原文件保持原位。独立图标由收纳程序显示和拖动。")+
                     "\n可在「…」里恢复首次整理前的分组。";
                 if(MessageBox.Show(prompt,"整理桌面",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
                 var latest=Inventory.Read();
@@ -44,7 +45,8 @@ namespace Shelf.Edge
             if(test||drag!=null||looseHeld!=null||!File.Exists(BeforeSort))return;
             var next=new Layout(prefs.FileName,BeforeSort);
             if(next.Broken){Alert("无法读取整理前的布局。");return;}
-            if(MessageBox.Show("恢复整理前的 "+next.Places.Length+" 个分组和图标显示方式吗？\n\n整理后对分组的调整会撤销，原文件不受影响。",
+            next.NativeIcons=prefs.NativeIcons;
+            if(MessageBox.Show("恢复整理前的 "+next.Places.Length+" 个分组吗？\n\n保留当前的桌面图标显示方式，原文件不受影响。",
                 "恢复整理前的分组",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return;
             next.Arrange(work.Width,work.Height,false);
             ActivateLayout(next);
@@ -55,8 +57,9 @@ namespace Shelf.Edge
             if(!next.Save()){Alert("布局未能保存，保留当前分组。");return;}
             Park(next.NativeIcons);
             prefs=next;
+            fitPending=prefs.NativeIcons;
             undo=null;stacked=privateShown=checkedItems=false;
-            foreach(var z in zones)z.Page=0;
+            foreach(var z in zones)z.Page=prefs.Pages[z.N];
             Reload();
         }
     }

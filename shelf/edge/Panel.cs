@@ -17,6 +17,7 @@ namespace Shelf.Edge
             internal string Kind,Help;
             internal TileEntry Entry;
             internal ResizeSide Side;
+            internal int Tab=-1;
             internal bool Highlight {get{return Kind!="head"&&Side==ResizeSide.None;}}
         }
         sealed class Zone{
@@ -40,7 +41,7 @@ namespace Shelf.Edge
         int Px(double n){return (int)Math.Round(n*scale);}
         void Position(Zone z)
         {
-            var p=prefs.Places[z.N];
+            var p=Box(z);
             var pos=stacked?CompactLocation():
                 new Point(screen.Left+Px(p.Left),screen.Top+Px(p.Top));
 #if EDGE_PROBE
@@ -66,18 +67,21 @@ namespace Shelf.Edge
         }
         void Prepare(Zone z,bool resizing=false)
         {
-            var p=prefs.Places[z.N];
+            var p=Box(z);
+            if(markOwner==z)ClearMark();
             if(!resizing){
                 z.Win.Text="Rei · "+prefs.Title(z.N);
                 hint.SetToolTip(z.Win,null);
             }
             z.Hover=null;z.Cells.Clear();
-            z.Width=(float)p.Width;z.Height=p.Collapsed?46:(float)p.Height;
+            z.Width=(float)p.Width;z.Height=Folded(z)?46:(float)p.Height;
             if(stacked){
                 z.Width=196;z.Height=43;z.Add("stack",0,0,155,z.Height,"展开全部，恢复之前的布局");
                 z.Add("search",155,2,39,39,"搜索所有桌面项目");return;
             }
             float w=z.Width,h=z.Height;
+            if(Tabs)PrepareHeader(z);
+            else{
             bool compact=p.Collapsed&&prefs.Mode=="focus";
             int tools=compact?57:w<284?134:159;
             z.Add("head",0,0,w-tools-28,45,prefs.Title(z.N)+(p.Collapsed?" · 单击展开":prefs.Locked?" · 已锁定":" · 拖动摆放，双击折叠"));
@@ -88,14 +92,15 @@ namespace Shelf.Edge
             }
             z.Add("menu",w-57,6,26,33,"新建分组、设置或退出");
             z.Add("fold",w-31,5,29,35,p.Collapsed?"展开此组":"收起此组");
-            if(p.Collapsed){
+            }
+            if(Folded(z)){
                 if(!prefs.Locked)ResizeGeometry.Grips(w,h,true,z.AddGrip);
                 return;
             }
             int cols=Math.Max(2,(int)((w-15)/82)),rows=Math.Max(1,(int)((h-82)/72.5));
             // Give long file names the full width available. On the same
             // 4-row panel a fifth column avoids a nearly empty second page.
-            if(prefs.Mode=="focus"&&cols==4&&rows==4&&w>=350){
+            if((Tabs||prefs.Mode=="focus")&&cols==4&&rows==4&&w>=350){
                 if(z.Count>=9&&z.Count<=12)cols=3;
                 if(z.Count>=17&&z.Count<=20)cols=5;
             }
@@ -178,10 +183,14 @@ namespace Shelf.Edge
         }
         string ViewKey(Zone z)
         {
-            if(z.Hover!=null&&z.Hover.Highlight||dropping==z||drag!=null&&drag.Over==z)return null;
+            if(DropHint(z)!=null||highlighted!=null)return null;
             if(stacked)return "compact/"+zones.Count+"/"+prefs.Airy;
             var parts=new System.Text.StringBuilder();
-            parts.Append(prefs.Mode).Append('|');
+            parts.Append(prefs.Mode).Append('|').Append(Tabs).Append('|').Append(prefs.Surface).Append(prefs.Opacity);
+            if(Tabs){
+                parts.Append(z.N).Append(hotZone==z);
+                foreach(int n in PanelOf(z).Tabs)parts.Append('|').Append(n).Append('/').Append(prefs.Title(n));
+            }
             parts.AppendFormat("{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}",z.Width,z.Height,z.Page,z.Pages,
                 z.Count,prefs.Title(z.N),prefs.Original(z.N),prefs.Airy,prefs.Locked,privateShown);
             foreach(var c in z.Cells)if(c.Entry!=null){
@@ -196,9 +205,12 @@ namespace Shelf.Edge
         }
         void Paint(Zone z)
         {
-            if(parked||test||z.Win.IsDisposed)return;
-            z.Win.PaintFrame(new Size(Math.Max(1,Px(z.Width)),Math.Max(1,Px(z.Height))),delegate(Bitmap bmp){RenderInto(z,bmp);});
-            z.Painted=ViewKey(z);
+            if(parked||test||!IsTabVisible(z)||z.Win.IsDisposed)return;
+            string key=ViewKey(z);
+            var size=new Size(Math.Max(1,Px(z.Width)),Math.Max(1,Px(z.Height)));
+            z.Win.PaintFrame(size,delegate(Bitmap bmp){PaintPage(z,key,bmp);});
+            SetPanelGlass(z);
+            z.Painted=key;
         }
         Bitmap Render(Zone z)
         {
@@ -213,15 +225,18 @@ namespace Shelf.Edge
                 g.ScaleTransform(scale,scale);g.SmoothingMode=SmoothingMode.AntiAlias;
                 g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
                 g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-                bool target=dropping==z||(drag!=null&&drag.Over==z);
-                int tint=target?168:prefs.Airy?98:183;
+                var destination=DropHint(z);
+                bool target=destination!=null;
+                bool clear=Tabs&&prefs.Surface=="clear",mist=Tabs&&prefs.Surface=="mist";
+                int tint=target?172:Tabs?Math.Max(1,prefs.Opacity*255/100):prefs.Airy?98:183;
                 using(var shape=Rounded(new RectangleF(.6f,.6f,w-1.2f,h-1.2f),h<55?16:18))
-                using(var glass=new LinearGradientBrush(new PointF(0,0),new PointF(w*.25f,h),
-                    Color.FromArgb(tint,36,40,45),Color.FromArgb(tint+12,15,18,22)))
+                using(var glass=new LinearGradientBrush(new PointF(0,-1),new PointF(0,h+1),
+                    mist?Color.FromArgb(tint,65,98,123):Color.FromArgb(tint,30,38,49),
+                    mist?Color.FromArgb(tint+12,27,49,66):Color.FromArgb(clear?tint:tint+12,13,23,33)))
                 using(var border=new Pen(White(target?248:91),target?2f:.85f)){
                     g.FillPath(glass,shape);g.DrawPath(border,shape);
                 }
-                if(z.Hover!=null&&drag==null&&z.Hover.Highlight){
+                if(test&&z.Hover!=null&&drag==null&&z.Hover.Highlight){
                     var box=z.Hover.Box;box.Inflate(-1,-1);
                     Block(g,White(33),box,stacked?15:10);
                 }
@@ -231,8 +246,10 @@ namespace Shelf.Edge
                     Stroke(g,White(225),1.5f,136,19,141,24,146,19);
                     Stroke(g,White(65),1,155,9,155,34);Lens(g,175,21);return;
                 }
-                if(w>=249)Mark(g,21,22,prefs.Original(z.N));
                 string title=prefs.Title(z.N);
+                if(Tabs)DrawHeader(g,z,destination);
+                else{
+                if(w>=249)Mark(g,21,22,prefs.Original(z.N));
                 bool compact=h==46&&prefs.Mode=="focus";
                 int tools=compact?57:w<284?134:159;
                 float left=w<249?10:36;
@@ -250,10 +267,18 @@ namespace Shelf.Edge
                 for(int i=0;i<3;i++)Dot(g,w-49+i*5,22,1.35f,239);
                 float d=prefs.Places[z.N].Collapsed?2.3f:-2.3f;
                 Stroke(g,White(237),1.55f,w-22,22-d,w-17,22+d,w-12,22-d);
+                }
                 if(h>46){
                     Stroke(g,White(51),.75f,14,45,w-14,45);
                     foreach(var c in z.Cells){
-                        if(c.Entry!=null)FileIcon(g,c);
+                        if(c.Entry!=null){
+                            if(c.Entry.Path==highlighted){
+                                var highlight=c.Box;highlight.Inflate(-1,-1);
+                                Block(g,Color.FromArgb(150,30,166,179),highlight,11);
+                                using(var edge=Rounded(highlight,11))using(var pen=new Pen(White(245),1.8f))g.DrawPath(pen,edge);
+                            }
+                            FileIcon(g,c);
+                        }
                         if(c.Side==ResizeSide.BottomRight){
                             Stroke(g,White(173),1.3f,w-21,h-10,w-10,h-21);
                             Stroke(g,White(173),1.3f,w-15,h-10,w-10,h-15);
@@ -268,10 +293,11 @@ namespace Shelf.Edge
                     else if(z.Pages>1)for(int i=0;i<z.Pages;i++)Dot(g,w/2-z.Pages*6+6+i*12,h-16,i==z.Page?3.2f:2.3f,i==z.Page?248:113);
                     if(z.Count==0&&z.Items.Count==0)TextAt(g,"把文件或文件夹拖到这里",new RectangleF(4,48,w-8,h-75),12.2f);
                 }
-                if(target){
+                if(target&&(!Tabs||h>46)){
                     var box=new RectangleF(5,h/2-17,w-10,34);
                     Block(g,Color.FromArgb(230,35,39,42),box,12);
-                    TextAt(g,dropping==z?"松开添加入口，保留原文件":"移到「"+title+"」",box,12.6f,true);
+                    string label=prefs.Title(destination.N);
+                    TextAt(g,drag!=null&&drag.Tab>=0?"松开调整标签位置":(dropping!=null?"添加到「":"移到「")+label+"」",box,12.6f,true);
                 }
             }
         }

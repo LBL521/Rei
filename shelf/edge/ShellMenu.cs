@@ -54,6 +54,8 @@ namespace Shelf.Edge
         }
         [DllImport("shell32.dll",ExactSpelling=true,CharSet=CharSet.Unicode)]
         static extern int SHParseDisplayName(string path,IntPtr ctx,out IntPtr item,uint mask,IntPtr attr);
+        [DllImport("shell32.dll",ExactSpelling=true,CharSet=CharSet.Unicode)]
+        static extern bool SHObjectProperties(IntPtr owner,uint type,string path,string page);
         [DllImport("shell32.dll",ExactSpelling=true)]
         static extern int SHBindToParent(IntPtr item,ref Guid iid,[MarshalAs(UnmanagedType.Interface)]out IFolder parent,out IntPtr child);
         [DllImport("user32.dll")]static extern IntPtr CreatePopupMenu();
@@ -64,6 +66,13 @@ namespace Shelf.Edge
         [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern bool AppendMenu(IntPtr h,uint flags,UIntPtr id,string text);
         [DllImport("user32.dll")]static extern uint TrackPopupMenuEx(IntPtr h,uint flags,int x,int y,IntPtr owner,IntPtr opts);
         [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr h);
+        [DllImport("user32.dll")]static extern bool FlashWindow(IntPtr h,bool invert);
+        [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr h,System.Text.StringBuilder name,int size);
+        [DllImport("user32.dll")]static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int height,uint flags);
+        [DllImport("user32.dll")]static extern bool IsIconic(IntPtr h);
+        [DllImport("user32.dll")]static extern bool ShowWindowAsync(IntPtr h,int how);
+        [DllImport("user32.dll")]static extern IntPtr MonitorFromWindow(IntPtr h,uint flags);
+        [DllImport("user32.dll")]static extern uint MsgWaitForMultipleObjectsEx(uint count,IntPtr handles,uint ms,uint mask,uint flags);
         [DllImport("user32.dll")]static extern bool PostMessage(IntPtr h,uint msg,IntPtr wp,IntPtr lp);
         [DllImport("user32.dll")]static extern IntPtr GetClipboardOwner();
         [DllImport("user32.dll")]static extern uint GetClipboardSequenceNumber();
@@ -118,28 +127,94 @@ namespace Shelf.Edge
             uint pid;
             return h!=Zero&&GetWindowThreadProcessId(h,out pid)!=0&&pid==GetCurrentProcessId();
         }
-        static void CompleteCommand(IntPtr owner,uint previous,bool clipboard)
+        // Only the dedicated menu helper creates this timer. The transition to
+        // tracking a menu and the timeout are mutually exclusive. In particular
+        // no clock ever runs against a user's menu or a shell command.
+        internal sealed class LoadDeadline : IDisposable
+        {
+            readonly Timer timer;
+            readonly Action expire;
+            int state; // 0 preparing, 1 released, 2 timed out
+            internal LoadDeadline(int ms,Action onTimeout)
+            {
+                expire=onTimeout;
+                timer=new Timer(Check,null,ms,ms);
+            }
+            void Check(object unused)
+            {
+                if(Volatile.Read(ref state)!=0)return;
+                // A shell extension may have raised a prompt while building
+                // its menu. Give that window as long as it needs.
+                if(!EnumWindows(delegate(IntPtr h,IntPtr p){
+                    return !IsWindowVisible(h)||!Owns(h);
+                },Zero))return;
+                if(Interlocked.CompareExchange(ref state,2,0)==0)expire();
+            }
+            internal bool Ready()
+            {
+                int previous=Interlocked.CompareExchange(ref state,1,0);
+                if(previous==0)timer.Change(Timeout.Infinite,Timeout.Infinite);
+                return previous!=2;
+            }
+            public void Dispose(){Ready();timer.Dispose();}
+        }
+        static void PresentProperties(IntPtr dialog)
+        {
+            // A previously disconnected monitor or minimized sheet can otherwise
+            // make a successful properties command look like a no-op.
+            if(IsIconic(dialog))ShowWindowAsync(dialog,9); // SW_RESTORE
+            else if(MonitorFromWindow(dialog,0)==Zero){
+                var area=Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea;
+                SetWindowPos(dialog,Zero,area.Left+24,area.Top+24,0,0,0x215);
+            }
+            if(!SetForegroundWindow(dialog)){
+                SetWindowPos(dialog,Zero,0,0,0,0,0x213);
+                FlashWindow(dialog,true);
+            }
+        }
+        static bool CompleteCommand(IntPtr owner,uint previous,bool clipboard,bool properties=false)
         {
             // Some property sheets run on a Shell worker thread. Keep this
             // helper's STA alive only while its visible dialogs need it.
             var elapsed=Stopwatch.StartNew();
-            do{
+            bool seen=false;
+            IntPtr presented=Zero;
+            var name=properties?new System.Text.StringBuilder(64):null;
+            while(true){
                 Forms.Application.DoEvents();
                 if(clipboard&&GetClipboardSequenceNumber()!=previous)break;
-                Thread.Sleep(24);
-            }while(elapsed.ElapsedMilliseconds<400);
-            if(GetClipboardSequenceNumber()!=previous&&Owns(GetClipboardOwner()))OleFlushClipboard();
-            while(true){
-                bool dialog=false;
-                EnumWindows(delegate(IntPtr h,IntPtr unused){
-                    if(h!=owner&&IsWindowVisible(h)&&Owns(h)){dialog=true;return false;}
-                    return true;
-                },Zero);
-                if(!dialog)return;
-                Forms.Application.DoEvents();Thread.Sleep(55);
+                IntPtr dialog=presented;
+                if(dialog==Zero||!IsWindowVisible(dialog)||!Owns(dialog)){
+                    dialog=Zero;
+                    EnumWindows(delegate(IntPtr h,IntPtr unused){
+                        if(h==owner||!IsWindowVisible(h)||!Owns(h))return true;
+                        if(properties&&(GetClassName(h,name,name.Capacity)==0||name.ToString()!="#32770"))return true;
+                        dialog=h;return false;
+                    },Zero);
+                }
+                if(dialog!=Zero){
+                    if(properties&&!seen)PresentProperties(dialog);
+                    presented=dialog;
+                    seen=true;
+                }else if(seen||elapsed.ElapsedMilliseconds>=(properties?5000:500))break;
+                // Wake promptly for STA calls without scanning the entire
+                // desktop repeatedly while a property sheet remains open.
+                MsgWaitForMultipleObjectsEx(0,Zero,seen?200u:30u,0x4ff,0);
             }
+            if(GetClipboardSequenceNumber()!=previous&&Owns(GetClipboardOwner()))OleFlushClipboard();
+            return seen;
         }
-        static string Run(string path,Point at,bool extended,string requested,List<string> probe)
+        internal static bool Properties(string path)
+        {
+            // No invisible menu owner. Let Windows host the property sheet,
+            // including its tabs and shortcut-specific extensions.
+            try{
+                if(Forms.Application.OleRequired()!=ApartmentState.STA)return false;
+                if(!SHObjectProperties(Zero,2,path,null))return false; // SHOP_FILEPATH
+                return CompleteCommand(Zero,GetClipboardSequenceNumber(),false,true);
+            }catch(Exception){return false;}
+        }
+        static string Run(string path,Point at,bool extended,string requested,List<string> probe,LoadDeadline deadline=null)
         {
             if(Forms.Application.OleRequired()!=ApartmentState.STA)return "fallback";
             bool special=path.StartsWith("::{",StringComparison.Ordinal);
@@ -169,7 +244,8 @@ namespace Shelf.Edge
                         if(id==0)return "fallback";
                     }else{
                         AppendMenu(menu,0x800,UIntPtr.Zero,null);
-                        AppendMenu(menu,0,(UIntPtr)Organize,"Rei 桌面收纳…");
+                        AppendMenu(menu,0,(UIntPtr)Organize,"Rei…");
+                        if(deadline!=null&&!deadline.Ready())return "fallback";
                         SetForegroundWindow(host.Handle);
                         id=TrackPopupMenuEx(menu,0x102,at.X,at.Y,host.Handle,Zero);
                         PostMessage(host.Handle,0,Zero,Zero);
@@ -178,6 +254,7 @@ namespace Shelf.Edge
                         if(id<First||id>Last)return "fallback";
                     }
                     string verb=requested??Canonical(context,id);
+                    if(!special&&verb=="properties")return verb;
                     if(requested==null&&(verb=="delete"||verb=="rename"))return verb;
                     // CMIC_MASK_PTINVOKE | CMIC_MASK_UNICODE | CMIC_MASK_NOASYNC.
                     // Shell command IDs are relative to idCmdFirst, including 0.
@@ -191,7 +268,7 @@ namespace Shelf.Edge
                     int hr=context.InvokeCommand(ref info);
                     if(hr==unchecked((int)0x800704c7))return null;
                     if(hr<0)return "fallback";
-                    CompleteCommand(host.Handle,before,verb=="copy"||verb=="cut");
+                    CompleteCommand(host.Handle,before,verb=="copy"||verb=="cut",verb=="properties");
                     return null;
                 }finally{
                     host.second=null;host.third=null;
@@ -202,15 +279,18 @@ namespace Shelf.Edge
                 }
             }
         }
-        internal static string Show(string absolutePath,Point screenPoint,bool extended)
+        internal static string Show(string absolutePath,Point screenPoint,bool extended,bool testProperties=false,LoadDeadline deadline=null)
         {
-            try{return Run(absolutePath,screenPoint,extended,null,null);}
+            try{return Run(absolutePath,screenPoint,extended,testProperties?"properties":null,null,deadline);}
             catch(Exception){return "fallback";}
         }
         internal static bool Verb(string path,string verb)
         {
             if(verb!="copy"&&verb!="cut"&&verb!="properties"&&verb!="delete"&&verb!="paste")return false;
-            try{return Run(path,Forms.Cursor.Position,false,verb,null)==null;}
+            try{
+                if(verb=="properties"&&!path.StartsWith("::{",StringComparison.Ordinal))return Properties(path);
+                return Run(path,Forms.Cursor.Position,false,verb,null)==null;
+            }
             catch(Exception){return false;}
         }
         internal static string[] Probe(string path)

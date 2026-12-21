@@ -45,7 +45,7 @@ namespace Shelf.Edge
                 plan.Apply(next,1440,762);
                 Check(next.Save(),"apply");
                 next=new Layout(file);
-                Check(next.Sorted&&next.ManualOnly&&!next.NativeIcons&&next.Mode=="focus"&&next.Places.Length==8,"startup");
+                Check(next.Sorted&&next.ManualOnly&&next.NativeIcons&&next.Mode=="right"&&next.Places.Length==8,"native mode survives sort");
                 Check(next.Standalone.Count==0&&next.Labels.Count==entries.Length,"membership");
                 for(int i=0;i<entries.Length;i++)
                     Check(next.Title(next.Group(entries[i]))==expected[i],"classification "+i);

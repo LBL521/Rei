@@ -34,7 +34,7 @@ namespace Shelf.Edge
                 if(item.Path==":papers")Inventory.OpenPapers();
                 else if(item.Path==":pc"||item.Path==":bin"){
                     string shell=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe");
-                    Process.Start(new ProcessStartInfo(shell,item.Path==":pc"?"shell:MyComputerFolder":"shell:RecycleBinFolder"){UseShellExecute=false});
+                    using(Process.Start(new ProcessStartInfo(shell,item.Path==":pc"?"shell:MyComputerFolder":"shell:RecycleBinFolder"){UseShellExecute=false})){}
                 }else{
                     if(!Inventory.Available(item)){Alert("这个项目已发生变化，已重新读取桌面。");Reload();return;}
                     if(item.External)ExternalItems.Open(item,reveal);
@@ -55,7 +55,6 @@ namespace Shelf.Edge
         }
         void Change(TileEntry t,int group,long star)
         {
-            if(t.Path.StartsWith(":"))return;
             int old=prefs.Group(t);long pin=prefs.Star(t);
             if(group==old && pin==star)return;
             undo=delegate{ShowItem(t,old,pin);};
@@ -79,6 +78,7 @@ namespace Shelf.Edge
         void Edit(Zone z)
         {
             if(z==null && zones.Count>=10){Alert("最多可放 10 个分组。");return;}
+            using(var dialogFont=new Drawing.Font("Microsoft YaHei UI",10))
             using(var dialog=new Forms.Form()){
                 dialog.Text=z==null?"新建桌面分组":"重命名分组";
                 dialog.AutoScaleMode=Forms.AutoScaleMode.Dpi;
@@ -86,7 +86,7 @@ namespace Shelf.Edge
                 dialog.StartPosition=Forms.FormStartPosition.CenterScreen;
                 dialog.FormBorderStyle=Forms.FormBorderStyle.FixedDialog;
                 dialog.MaximizeBox=dialog.MinimizeBox=false;dialog.ShowInTaskbar=false;
-                dialog.Icon=icon;dialog.Font=new Drawing.Font("Microsoft YaHei UI",10);
+                dialog.Icon=icon;dialog.Font=dialogFont;
                 dialog.ClientSize=new Drawing.Size(346,150);
                 var label=new Forms.Label{Text="分组名称",Left=20,Top=16,Width=300,Height=24};
                 var input=new Forms.TextBox{Text=z==null?"":prefs.Title(z.N),Left=20,Top=44,Width=305,MaxLength=12};
@@ -105,8 +105,9 @@ namespace Shelf.Edge
                 if(z==null){
                     int index=prefs.Add(input.Text.Trim(),work.Width,work.Height);
                     if(index>=0){
-                        if(prefs.Mode!="free")Presets.Apply(prefs,prefs.Mode,work.Width,work.Height,index);
+                        if(!Tabs&&prefs.Mode!="free")Presets.Apply(prefs,prefs.Mode,work.Width,work.Height,index);
                         if(prefs.Mode!="focus")prefs.Places[index].Collapsed=false;
+                        if(prefs.NativeIcons)fitPending=true;
                     }
                 }
                 else prefs.Places[z.N].Name=input.Text.Trim();
@@ -123,6 +124,8 @@ namespace Shelf.Edge
             var places=prefs.Places.Select(p=>{var copy=p.Copy();copy.Home=p.Home==null?null:p.Home.Copy();return copy;}).ToArray();
             var labels=prefs.Labels.ToDictionary(k=>k.Key,k=>new Layout.Mark{Bucket=k.Value.Bucket,
                 Pin=k.Value.Pin,External=k.Value.External,Folder=k.Value.Folder,Automatic=k.Value.Automatic});
+            var panels=prefs.Panels.Select(p=>p.Copy()).ToArray();
+            var pages=zones.Select(g=>g.Page).ToArray();
             string mode=prefs.Mode;
             bool native=prefs.NativeIcons,manual=prefs.ManualOnly;
             var previous=prefs.Standalone.ToArray();
@@ -135,13 +138,17 @@ namespace Shelf.Edge
             undo=delegate{
                 if(last){prefs.NativeIcons=native;prefs.ManualOnly=manual;checkedItems=false;fitPending=native;}
                 prefs.Standalone.ExceptWith(released);
+                prefs.Panels.Clear();prefs.Panels.AddRange(panels);
+                pages.CopyTo(prefs.Pages,0);
                 prefs.Places=places;prefs.Mode=mode;prefs.Labels.Clear();
                 foreach(var entry in labels)prefs.Labels.Add(entry.Key,entry.Value);
                 prefs.Arrange(work.Width,work.Height,false);
-                foreach(var q in zones)q.Page=0;OptionsChanged();
+                fitPending=prefs.NativeIcons;
+                foreach(var q in zones)q.Page=pages[q.N];OptionsChanged();
             };
-            if(mode!="free")Presets.Apply(prefs,mode,work.Width,work.Height);
-            foreach(var q in zones)q.Page=0;
+            if(!Tabs&&mode!="free"&&!(prefs.NativeIcons&&mode=="right"))Presets.Apply(prefs,mode,work.Width,work.Height);
+            fitPending=prefs.NativeIcons&&!last;
+            foreach(var q in zones)q.Page=prefs.Pages[q.N];
             OptionsChanged();
         }
         void InitTray()
@@ -162,7 +169,7 @@ namespace Shelf.Edge
                 Fill(menu,null,null);e.Cancel=false;
             };
             menu.Opened+=delegate{away=0;dismiss.Start();};
-            tray=new Forms.NotifyIcon{Text="Rei · 单击显隐，右键设置",Icon=icon,ContextMenuStrip=menu,Visible=true};
+            tray=new Forms.NotifyIcon{Text="Rei · 单击显示或隐藏分组，右键设置",Icon=icon,ContextMenuStrip=menu,Visible=true};
             tray.MouseClick+=delegate(object s,Forms.MouseEventArgs e){if(e.Button==Forms.MouseButtons.Left)Visible(!enabled);};
         }
         void Option(Forms.ToolStripItemCollection list,string label,Action action)
@@ -218,7 +225,7 @@ namespace Shelf.Edge
             if(prefs.NativeIcons&&papers!=null)Option(list,"打开「论文资料」",delegate{Act(new TileEntry{Path=":papers",Name="论文资料",Folder=true},false);});
             if(enabled){
                 if(z!=null&&!stacked){
-                    Option(list,prefs.Places[z.N].Collapsed?"展开此组":"折叠此组",delegate{Toggle(z);});
+                    Option(list,Folded(z)?"展开此栏":"折叠此栏",delegate{Toggle(z);});
                     Option(list,"重命名分组…",delegate{Edit(z);});
                     Option(list,zones.Count==1?"解散最后一组，恢复原桌面…":prefs.NativeIcons?"解散分组，保留桌面图标…":"解散分组，图标放回桌面…",delegate{RemoveZone(z);});
                 }
@@ -228,6 +235,8 @@ namespace Shelf.Edge
                 if(undo!=null)Option(list,"撤销上次调整",Undo);
                 if(privateShown)Option(list,"隐藏个人资料名称",Conceal);
                 list.Add(new Forms.ToolStripSeparator());
+                if(!prefs.NativeIcons&&zones.Count>0)
+                    Option(list,Tabs?"切回独立分组":"切换为双栏标签",delegate{SwitchLayout(!Tabs);});
                 if(zones.Count>0)Option(list,stacked?"展开分组":"全部收起",Stack);
                 if(!prefs.Sorted&&zones.Count>0&&prefs.Standalone.Count>0)Option(list,prefs.NativeIcons?"为全部桌面项目添加分组入口":"让单独图标重新入组",delegate{
                     prefs.Standalone.Clear();prefs.ManualOnly=false;undo=null;OptionsChanged();
@@ -238,10 +247,12 @@ namespace Shelf.Edge
                     OptionsChanged();
                 });
                 Option(list,prefs.Locked?"解锁布局":"锁定布局",delegate{prefs.Locked=!prefs.Locked;OptionsChanged();});
-                Option(list,prefs.Airy?"切换为深色半透明":"切换为透明底色",delegate{prefs.Airy=!prefs.Airy;OptionsChanged();});
+                if(Tabs)TabOptions(list);
+                else Option(list,prefs.Airy?"切换为深色半透明":"切换为透明底色",delegate{prefs.Airy=!prefs.Airy;OptionsChanged();});
                 var layouts=new Forms.ToolStripMenuItem("一键布局"){Padding=new Forms.Padding(9,5,10,5)};
                 LayoutOptions(layouts.DropDownItems);list.Add(layouts);
-                Option(list,"刷新桌面",delegate{Reload();Visible(true);});
+                if(Waiting)Option(list,"立即重试显示分组",delegate{Visible(true);});
+                else Option(list,"刷新桌面",delegate{Reload();Visible(true);});
                 list.Add(new Forms.ToolStripSeparator());
             }
             if(zones.Count>0)IconOptions(list);
@@ -249,7 +260,7 @@ namespace Shelf.Edge
                 prefs.Follow=!prefs.Follow;Save();Visible(true);
             });
             Option(list,prefs.NativeIcons?(enabled?"隐藏分组":"显示分组"):(enabled?"切回 Windows 原桌面":"显示整理后的桌面"),delegate{Visible(!enabled);});
-            Option(list,prefs.NativeIcons?"退出 Rei":"退出并恢复原桌面",Exit);
+            Option(list,prefs.NativeIcons?"退出Rei":"退出并恢复原桌面",Exit);
         }
     }
 }

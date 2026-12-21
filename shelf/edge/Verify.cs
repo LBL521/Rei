@@ -183,8 +183,10 @@ namespace Shelf.Edge
             Require(!zones.Any(q=>LooseGroup(q).Contains(end)),"test point");
             BeginMotion(z,doc,false,PointF.Empty);Track(end);Finish(true);
             Require(InGroup(doc)&&!LooseItems().Contains(doc),"cancel drag out");
+            PointF slot;
+            Require(NearestLoose(CenterIcon(end,work),null,out slot),"free desktop cell");
             BeginMotion(z,doc,false,PointF.Empty);Track(end);Finish(false);
-            Require(!InGroup(doc)&&LooseItems().Contains(doc)&&!z.Items.Contains(doc)&&prefs.Loose[doc.Path]==CenterIcon(end,work),"drop onto desktop");
+            Require(!InGroup(doc)&&LooseItems().Contains(doc)&&!z.Items.Contains(doc)&&prefs.Loose[doc.Path]==slot,"drop onto desktop grid");
             Undo();Require(z.Items.Contains(doc)&&!LooseItems().Contains(doc),"restore drop");
             PutOnDesktop(extra,null);Stack();Collect(extra,0);
             Require(!stacked&&z.Items.Contains(extra)&&prefs.Star(extra)>0,"external reimport");

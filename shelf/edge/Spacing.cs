@@ -38,7 +38,7 @@ namespace Shelf.Edge {
         }
         void SelectPreset(string mode,bool write=true)
         {
-            if(write)undo=null;
+            if(write){undo=null;prefs.Tabbed=false;}
             if(prefs.Mode==""||prefs.Mode=="free")SaveManual();
             prefs.AutoSpace=false;stacked=false;privateShown=false;
             prefs.Mode=mode;
@@ -55,6 +55,8 @@ namespace Shelf.Edge {
         }
         void FocusLayout(int n)
         {
+            if(prefs.NativeIcons&&geometryKnown) prefs.Places[n].Collapsed=false;
+            if(prefs.NativeIcons&&geometryKnown&&prefs.Mode=="right"&&PlaceNativeColumn(n))return;
             if(prefs.Mode=="focus"){
                 // An intentionally closed column should stay closed while the
                 // user switches between groups in the opposite column.
@@ -72,11 +74,20 @@ namespace Shelf.Edge {
                 if(zones.Any(z=>z.N!=n&&bounds.IntersectsWith(LooseGroup(z))))
                     Presets.Apply(prefs,prefs.Mode,work.Width,work.Height,n);
             }
+            if(prefs.NativeIcons&&geometryKnown&&prefs.Mode!="free")PlaceNativeGroups(false,n);
+            if(prefs.NativeIcons&&prefs.Mode=="free"){
+                prefs.Places[n].Collapsed=false;
+                if(!FitNativePanel(n)){
+                    prefs.Places[n].Collapsed=true;
+                    Alert("没有足够空间展开。可缩小分组，或在一键布局中选「单列展开」。");
+                }
+            }
         }
         void Unfold(Zone z)
         {
+            if(Tabs){ActivateTab(z,true);return;}
             if(prefs.Places[z.N].Collapsed)FocusLayout(z.N);
-            if(prefs.Mode!="focus")prefs.Places[z.N].Collapsed=false;
+            if(prefs.Mode!="focus"&&!(prefs.NativeIcons&&geometryKnown))prefs.Places[z.N].Collapsed=false;
             prefs.Clamp(z.N,work.Width,work.Height);
             BringForward(z);
         }
@@ -88,10 +99,19 @@ namespace Shelf.Edge {
                 Option(list,"让分组避开桌面图标",delegate{stacked=false;FitToDesktop(true);OptionsChanged();});
                 list.Add(new Forms.ToolStripSeparator());
             }
+            if(!prefs.NativeIcons){
+                Option(list,(Tabs?"✓  ":"    ")+"双栏标签",delegate{SwitchLayout(true);});
+                if(Tabs){
+                    Option(list,"重置双栏位置和顺序",delegate{SwitchLayout(true,true);});
+                    Option(list,"恢复独立分组布局",delegate{SwitchLayout(false);});
+                }
+                list.Add(new Forms.ToolStripSeparator());
+            }
             for(int i=0;i<Modes.Length;i++){
                 string mode=Modes[i];
                 if(mode=="free"&&!prefs.Places.Any(p=>p.Home!=null))continue;
-                Option(list,(mode==prefs.Mode?"✓  ":"　 ")+LayoutNames[i],delegate{SelectPreset(mode);});
+                string title=prefs.NativeIcons&&mode=="right"?"单列展开，避开桌面图标":LayoutNames[i];
+                Option(list,(!Tabs&&mode==prefs.Mode?"✓  ":"　 ")+title,delegate{SelectPreset(mode);});
             }
         }
     }

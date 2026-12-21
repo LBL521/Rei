@@ -18,9 +18,10 @@ namespace Shelf.Edge
         }
         void PreviewResize(Motion m,RectangleF next,bool folded)
         {
-            var z=m.Source;var p=prefs.Places[z.N];
+            var z=m.Source;var p=Box(z);
             if(p.Width==next.Width&&p.Height==next.Height&&p.Left==next.Left&&p.Top==next.Top&&p.Collapsed==folded)return;
             p.Left=next.Left;p.Top=next.Top;p.Width=next.Width;p.Height=next.Height;p.Collapsed=folded;
+            if(Tabs&&prefs.AutoFold)SetOpen(z,!folded);
             // Live reflow for regular windows. On a large high-DPI surface use
             // four narrow edges until release instead of two full-sized pixel
             // buffers for every frame. Never retain the outline between drags.
