@@ -1,14 +1,24 @@
-![Rei](docs/rei.png)
+<p align="center">
+  <a href="docs/rei-poster.png">
+    <picture>
+      <source media="(max-width: 640px)" srcset="docs/rei-poster.png">
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/rei-cover.webp">
+      <img src="docs/rei-preview.webp" alt="Rei 桌面收纳演示。切换左侧分组，搜索「学业」，再点「找图标」定位到参考文献。">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <strong><a href="https://github.com/LBL521/Rei/releases/download/v0.12.1/Rei-0.12.1-win-x64.zip">下载 Rei 0.12.1 · Windows 11 x64 便携版</a></strong>
+  &nbsp; · &nbsp; <a href="https://github.com/LBL521/Rei/raw/refs/heads/main/docs/rei-demo.mp4">下载 14 秒演示视频</a>
+  &nbsp; · &nbsp; <a href="docs/rei-poster.png">高清分享海报</a>
+</p>
 
 # Rei
 
-把桌面文件和快捷方式放进左右两栏，给壁纸留出中间的空间。分组只记录入口，整理和拖动图标不会改变原文件的位置。
+把文件和快捷方式收进桌面两侧，给壁纸留出中间的空间。点击标签切换分组，忘了文件在哪一组时，搜文件名就能定位。分组和拖动图标都不会改变原文件的位置。
 
-**[下载 Rei 0.12.1 · Windows x64 便携版](https://github.com/LBL521/Rei/releases/download/v0.12.1/Rei-0.12.1-win-x64.zip)** · [版本说明](https://github.com/LBL521/Rei/releases/tag/v0.12.1) · [历史版本](https://github.com/LBL521/Rei/releases)
-
-![双栏标签，左侧切换资料分类，右侧切换工具分类](docs/tabs.png)
-
-*图片由 Rei 使用示例文件和示意背景绘制。*
+[版本说明](https://github.com/LBL521/Rei/releases/tag/v0.12.1) · [历史版本](https://github.com/LBL521/Rei/releases)
 
 ## 第一次使用
 
@@ -20,6 +30,10 @@
 > **从旧版升级**　先从托盘退出旧版，再打开新版。新旧版本沿用同一份本机配置。如果设置过登录启动且解压位置有变化，请把快捷方式的目标改为新版的 `Rei.exe`。
 
 ## 双栏与图标
+
+![双栏标签，左侧切换资料分类，右侧切换工具分类](docs/tabs.png)
+
+*演示视频和截图均使用示例文件和示意壁纸。*
 
 | 想做什么 | 操作 |
 |---|---|
@@ -87,4 +101,6 @@
 
 Rei 取自绫波丽的名字，图标上的两个零呼应她驾驶的零号机。冰蓝色和一抹红来自她的发色与眼睛。
 
-图标与页首图由 [tools/Brand.cs](tools/Brand.cs) 绘制，使用 Windows 自带字体。项目为独立开发的桌面工具，与动画官方无关联。
+![Rei 图标与零号机元素](docs/rei.png)
+
+图标与上方横幅由 [tools/Brand.cs](tools/Brand.cs) 绘制，使用 Windows 自带字体。项目为独立开发的桌面工具，与动画官方无关联。
